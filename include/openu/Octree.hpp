@@ -8,10 +8,11 @@
 #include <limits>
 #include <memory>
 #include <vector>
-#include <fstream>
 
 #include <unordered_map>
+
 #include <queue>
+#include <set>
 #include <unordered_set>
 #include <memory.h>
 
@@ -80,16 +81,41 @@ struct Triangle {
 };
 
 struct AABB {
-    Vec3 min, max;
+
+    Vec3 min{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()},
+         max{-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+
     Vec3 center() const { return (min + max) * 0.5f; }
 
     // bool operator<(const AABB& rhs) const  
     // {if (min!=rhs.min) return min<rhs.min; else return max<rhs.max;}
+    void expandBy(const AABB&t){
+        min.x = std::min(t.min.x, min.x);
+        min.y = std::min(t.min.y, min.y);
+        min.z = std::min(t.min.z, min.z);
+        max.x = std::max(t.max.x, max.x);
+        max.y = std::max(t.max.y, max.y);
+        max.z = std::max(t.max.z, max.z);
+    }
+    void expandBy(const Vec3&t){
+        min.x = std::min(t.x, min.x);
+        min.y = std::min(t.y, min.y);
+        min.z = std::min(t.z, min.z);
+        max.x = std::max(t.x, max.x);
+        max.y = std::max(t.y, max.y);
+        max.z = std::max(t.z, max.z);
+    }
 
     bool intersects(const AABB& b) const {
         return min.x <= b.max.x && max.x >= b.min.x &&
                min.y <= b.max.y && max.y >= b.min.y &&
                min.z <= b.max.z && max.z >= b.min.z;
+    }
+
+    bool contains(const AABB& b) const {
+        return min.x <= b.min.x && max.x >= b.max.x &&
+               min.y <= b.min.y && max.y >= b.max.y &&
+               min.z <= b.min.z && max.z >= b.max.z;
     }
 
     bool contains(const Vec3& p) const {
@@ -143,6 +169,54 @@ enum class Face : std::uint8_t {
     NegZ,
     PosZ
 };
+struct GraphNode;
+struct Portal
+{
+    AABB bounds;
+   GraphNode * links[2]{nullptr,nullptr};
+   std::vector<Vec3> portalGeometryVertices;
+   std::vector<uint> portalGeometryIndices;
+};
+//helper Class for int voxel space used in octree floodfill
+struct BoxI {
+    int id;
+    uint x_min = std::numeric_limits<uint>::max(), y_min = std::numeric_limits<uint>::max(), z_min = std::numeric_limits<uint>::max();
+    uint x_max = std::numeric_limits<uint>::min(), y_max = std::numeric_limits<uint>::min(), z_max = std::numeric_limits<uint>::min(); // Bornes incluses
+
+    int get_volume() const {
+        //assert(x_max>x_min &&y_max > y_min  &&z_max > z_min );
+        return (x_max - x_min + 1) * (y_max - y_min + 1) * (z_max - z_min + 1);
+    }
+    bool operator==(const BoxI& other) const {
+        return id == other.id;
+    }
+    bool valid(const uint& _max) const {
+        return x_max< _max && x_min < _max && y_max< _max && y_min < _max &&z_max< _max && z_min < _max ;
+    }
+    void expandBy(const BoxI&other){
+        x_min=std::min(x_min, other.x_min);
+        y_min=std::min(y_min, other.y_min);
+        z_min=std::min(z_min, other.z_min);
+
+        x_max=std::max(x_max, other.x_max);
+        y_max=std::max(y_max, other.y_max);
+        z_max=std::max(z_max, other.z_max);
+    }
+};
+struct OctreeNode;
+//hierarchical Graph
+struct GraphNode {
+    GraphNode * parent {nullptr};
+    std::vector<Portal * > links {};
+    std::vector<std::unique_ptr<GraphNode> > children {};
+
+    AABB bounds{};
+    GraphNode(GraphNode*parentr):parent(parentr){}
+    std::set<OctreeNode*> octNodes;
+
+    //generation runtime
+    //BoxI ibox;
+};
 
 struct OctreeNode {
     using ChildCode = std::uint8_t;
@@ -154,14 +228,24 @@ struct OctreeNode {
     OctreeNode* parent = nullptr;
     std::array<std::unique_ptr<OctreeNode>, 8> children{};
     ChildCode localMorton = 0; // bit 0 X, bit 1 Y, bit 2 Z
-    std::uint32_t depth = 0;
+    std::uint8_t depth = 0;
     bool occupied = false;
 
+    //Occlusion Geometry (classic MOC render)
     //bounds of cells (interface occupied/unoccupied geometry - neigbhor dependant-)
     std::vector<Vec3> boundpointsvert;
     std::vector<uint> boundpointsind;
     std::vector<uint> boundlodcount;//nblod limit of lods in vert indices
     
+    //generation runtime
+    BoxI ibox;
+    //
+    //PVS data (objectids)
+    //std::vector<uint32_t> objectids;
+
+    ///generate graph from octree (need solidified octree)
+    /// merge coalescent exterior cubic nodes into AABB boxes
+    void generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth);
     
     void buildBoundGeometry(int level, const uint8_t maxdepth) {
         if(level==0 || terminal()) buildselfBoundGeometry(level, maxdepth);
@@ -313,7 +397,7 @@ public:
 
     /// floodfill unoccupied from start, tag interiors as occupied then erode interiors cells
     /// return unoccupied leaves count (result of floodfill from start) to hint if start has been correctly chosen
-    unsigned int floodFillThenErode(OctreeNode* start);
+    unsigned int floodFillThenErode(OctreeNode* start, bool erode = true);
 private:
     static AABB childBounds(const AABB& b, std::uint8_t code) {
         const Vec3 c = b.center();
@@ -367,6 +451,22 @@ private:
 
 using NodeId = std::uint32_t;
 static constexpr NodeId InvalidNode = std::numeric_limits<NodeId>::max();
+using GraphNodeId = std::uint32_t;
+static constexpr GraphNodeId InvalidGraphNode = std::numeric_limits<NodeId>::max();
+using PortalId = std::uint32_t;
+
+struct CompiledGraphNode {
+    AABB bounds{};
+    std::vector<NodeId> octNodes{};
+    std::vector<PortalId> portalpointers{};
+    bool visited{false};
+};
+struct CompiledPortal {
+    AABB bounds{};
+    std::array<GraphNodeId, 2> link{};
+    std::vector<Vec3> boundpointsvert;
+    std::vector<uint> boundpointsind;
+};
 //alignas(8)
 struct CompiledNode {
     AABB bounds{};
@@ -374,6 +474,7 @@ struct CompiledNode {
     std::array<std::uint32_t, 6> neighborBegin{};
     std::array<std::uint16_t, 6> neighborCount{};
     bool occupied = false;
+    bool visited = false;
     //bounds of cells (interface occupied/unoccupied geometry - neigbhor dependant-)
     std::vector<Vec3> boundpointsvert;
     std::vector<uint> boundpointsind;
@@ -384,6 +485,24 @@ struct CompiledNode {
 //     "Erreur : CompiledNode n'est plus trivialement copiable !");
 // static_assert(sizeof(CompiledNode) == 120,
 //     "Erreur : La taille de la structure a changé de manière inattendue !");
+
+class CompiledGraph {
+    friend class CompiledGraphSerializer;
+public:
+    //build the graph refering to octree refoctree
+    static CompiledGraph* build(const CompiledOctree& refoctree,const GraphNode& tree);
+    CompiledGraphNode* currentcell { nullptr };
+
+    std::size_t cellCount() const { return nodes_.size(); }
+    CompiledGraphNode& cell(GraphNodeId id) { return nodes_.at(id); }
+    std::size_t portalCount() const { return nodes_.size(); }
+    const CompiledPortal& portal(PortalId id) const { return portals_.at(id); }
+    std::vector<CompiledGraphNode>& cells() { return nodes_; }
+    const std::vector<CompiledPortal>& portals() const { return portals_; }
+private:
+    std::vector<CompiledGraphNode> nodes_;
+    std::vector<CompiledPortal> portals_;
+};
 
 class CompiledOctree {
 public:
@@ -739,17 +858,30 @@ inline CompiledOctree * OcclusionOctree::compile() const {
 }
 
 class CompiledOctreeSerializer {
-    private:
-        static constexpr std::uint32_t MagicHeader = 0x3854434F; // "OCT8" in ASCII
-        static constexpr std::uint32_t FormatVersion = 1;
-    
-    public:
-        // Writes the octree to a binary file
-        static bool saveToFile(const CompiledOctree& octree, const std::string& filepath);
-    
-        // Loads the octree from a binary file into an existing instance
-        // Note: Requires modifying CompiledOctree or adding a friendship to allow data population.
-        static bool loadFromFile(CompiledOctree& octree, const std::string& filepath) ;
-    };
-    
+private:
+    static constexpr std::uint32_t MagicHeader = 0x3854434F; // "OCT8" in ASCII
+    static constexpr std::uint32_t FormatVersion = 1;
+
+public:
+    // Writes the octree to a binary file
+    static bool saveToFile(const CompiledOctree& octree, const std::string& filepath);
+
+    // Loads the octree from a binary file into an existing instance
+    // Note: Requires modifying CompiledOctree or adding a friendship to allow data population.
+    static bool loadFromFile(CompiledOctree& octree, const std::string& filepath) ;
+};
+class CompiledGraphSerializer {
+private:
+    static constexpr std::uint32_t MagicHeader =  0x41524850; // "PGRA" in ASCII;
+    static constexpr std::uint32_t FormatVersion = 1;
+
+public:
+    // Writes the octree to a binary file
+    static bool saveToFile(const CompiledGraph&graph, const std::string& filepath);
+
+    // Loads the octree from a binary file into an existing instance
+    // Note: Requires modifying CompiledOctree or adding a friendship to allow data population.
+    static bool loadFromFile(CompiledGraph&graph, const std::string& filepath) ;
+};
+
 } // namespace openu

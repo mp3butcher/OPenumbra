@@ -63,7 +63,8 @@ public:
 
     //test a box against computed depth buffer
     bool testBox(std::array<ClipVertex, 8> &boxCorner);
-    RasterizedOctree renderFrontToBack(const CompiledOctree& tree,  const ViewPoint& view) ;
+    RasterizedOctree renderFrontToBack(CompiledGraph& graph,const CompiledOctree& tree, const ViewPoint& view);
+    RasterizedOctree renderFrontToBack(const CompiledOctree& tree, const ViewPoint& view);
     void renderNodeRecursive(const CompiledOctree& tree, NodeId id, const Vec3& cameraPos, const Frustum& frustum, const Mat4& clip) ;
 
     inline MaskedOcclusionCulling& maskedOcclusionCulling() { return *moc_; }
