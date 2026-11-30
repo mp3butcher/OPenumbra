@@ -107,106 +107,12 @@ struct Point3D {
 };
 
 /**
- * Algorithme de Watershed optimisé en O(N) par Bucket Sort (balayage discret de MaxDist à 1)
- * Détecte les germes à la volée si aucun voisin n'est encore étiqueté.
+ * Watershed algorithm optimised in O(N) via Bucket Sort (discrete sweep from MaxDist to 1)
+ * detect seed on the fly if neighbirs have no labels
  * @return lastlabel used
  */
 
 constexpr int32_t UNLABELED = 0;
-int computeLinearWatershed3D(const VoxelGrid3D& sdf,VoxelGrid3D& labels) {
-    int w = sdf.width;
-    int h = sdf.height;
-    int d = sdf.depth;
-
-   // VoxelGrid3D labels(w, h, d, UNLABELED);
-
-    // 1. Trouver la distance maximale pour dimensionner nos buckets
-    int32_t max_dist = 0;
-    for (int32_t val : sdf.data) {
-        if (val > max_dist) max_dist = val;
-    }
-
-
-    // 2. Bucket Sort : Classer les voxels par leur distance de Manhattan
-    // buckets[dist] contiendra la liste de tous les points à cette distance exacte
-    std::vector<std::vector<Point3D>> buckets(max_dist + 1);
-    for (int z = 0; z < d; ++z) {
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                int32_t dist = sdf.at(x, y, z);
-                if (dist >= 0) { // On ignore le solide (dist == 0)
-                    buckets[dist].push_back({x, y, z});
-                }
-            }
-        }
-    }
-
-    // Déplacements pour les 6 voisins
-    const int dx[] = {1, -1, 0, 0, 0, 0};
-    const int dy[] = {0, 0, 1, -1, 0, 0};
-    const int dz[] = {0, 0, 0, 0, 1, -1};
-
-    int32_t next_label = 1;
-
-    // 3. Inondation décroissante : de MaxDist jusqu'à 1
-    for (int32_t current_dist = max_dist; current_dist >= 1; --current_dist) {
-        const auto& current_bucket = buckets[current_dist];
-
-        // Liste temporaire pour propager les labels au sein d'un même bucket si nécessaire
-        // (Utile pour les plateaux de même distance maximale)
-        std::vector<Point3D> propagation_queue;
-
-        for (const auto& pt : current_bucket) {
-            if (labels.at(pt.x, pt.y, pt.z) != UNLABELED) continue;
-
-            int32_t neighbor_label = UNLABELED;
-
-            // Regarder si un voisin (potentiellement à une distance supérieure ou égale) a déjà un label
-            for (int i = 0; i < 6; ++i) {
-                int nx = pt.x + dx[i];
-                int ny = pt.y + dy[i];
-                int nz = pt.z + dz[i];
-
-                if (labels.isValid(nx, ny, nz)) {
-                    int32_t l = labels.at(nx, ny, nz);
-                    if (l > UNLABELED) {
-                        neighbor_label = l;
-                        break; // On a trouvé un bassin existant auquel se rattacher
-                    }
-                }
-            }
-
-            if (neighbor_label > UNLABELED) {
-                labels.at(pt.x, pt.y, pt.z) = neighbor_label;
-            } else {
-                // Création d'une seed à la volée : aucun voisin n'est étiqueté, c'est un nouveau maximum local !
-                labels.at(pt.x, pt.y, pt.z) = next_label++;
-                propagation_queue.push_back(pt);
-            }
-        }
-
-        // Étape de propagation locale (BFS) pour gérer les "plateaux" de même distance maximale
-        size_t head = 0;
-        while (head < propagation_queue.size()) {
-            Point3D pt = propagation_queue[head++];
-            int32_t current_label = labels.at(pt.x, pt.y, pt.z);
-
-            for (int i = 0; i < 6; ++i) {
-                int nx = pt.x + dx[i];
-                int ny = pt.y + dy[i];
-                int nz = pt.z + dz[i];
-
-                if (labels.isValid(nx, ny, nz) && sdf.at(nx, ny, nz) == current_dist) {
-                    if (labels.at(nx, ny, nz) == UNLABELED) {
-                        labels.at(nx, ny, nz) = current_label;
-                        propagation_queue.push_back({nx, ny, nz});
-                    }
-                }
-            }
-        }
-    }
-    return next_label-1;
-}
 struct CompressedAABB
 {
  ushort xMin, yMin, zMin;
@@ -472,7 +378,8 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
             }
             return;
         }
-        if(!node->occupied)    minDepth=std::min(minDepth, node->depth);
+        bool nodeoccupied=node->occupied;//|| !node->boundpointsind.empty();
+        if(!nodeoccupied)    minDepth=std::min(minDepth, node->depth);
         // graphptr->occupied = node->occupied; //simple copy
         // graphptr->bounds = node->bounds; //simple copy
         // oct2graph[node]=graphptr;
@@ -480,13 +387,13 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
         leaves.push_back(node);
         //if(node->occupied)
         {
-            int oqp =node->occupied?-1:0;
+            int oqp =nodeoccupied?-1:0;
             //generate ibounds once and store it in octree terminal nodes
             uint xmin,xmax,ymin,ymax,zmin,zmax;
             getXYZ(node,xmin,ymin,zmin,xmax,ymax,zmax);
            auto test=getAABBFromXYZ(xmin,ymin,zmin,xmax,ymax,zmax,this->bounds);
 
-//todo make assert pass
+
              assert(test.max==node->bounds.max);
               assert(test.min==node->bounds.min);
             assert(node->ibox.get_volume()==1<<(3*(maxDepth-node->depth)));
@@ -497,7 +404,7 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                         assert(voxels[x+dims*y+dims*dims*z].boxid ==0);
                         voxels[x+dims*y+dims*dims*z].node = node;
                         voxels[x+dims*y+dims*dims*z].boxid =  oqp;
-                        if(oqp) distancefield.at(x,y,z)=0;///init distance field
+                        if(nodeoccupied) distancefield.at(x,y,z)=0;///init distance field
                         else distancefield.at(x,y,z)=INF;
                     }
                 }
@@ -506,12 +413,295 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
     };
     constructbasegraph(constructbasegraph, this, graphr);
 
+#define MAX_PORTAL_PER_GRAPHNODE 100
+    /// portal vertices cache
+    std::unordered_map<Key, std::uint32_t, KeyHash> vertMap[MAX_PORTAL_PER_GRAPHNODE];
+    for(auto &vi:vertMap)vi.reserve(4096);
+    std::vector<Vec3> portalspointsvert[MAX_PORTAL_PER_GRAPHNODE];
+    std::vector <uint> portalspointsindices[MAX_PORTAL_PER_GRAPHNODE];
+    auto addVertex = [&](const Vec3& v, int portalid) -> std::uint32_t {
+        Key k;
+        static_assert(sizeof(float) == sizeof(std::uint32_t), "requires 32-bit float");
+        memcpy(&k.x, &v.x, sizeof(float));
+        memcpy(&k.y, &v.y, sizeof(float));
+        memcpy(&k.z, &v.z, sizeof(float));
+        auto it = vertMap[portalid].find(k);
+        if (it != vertMap[portalid].end()) return it->second;
+        std::uint32_t idx = static_cast<std::uint32_t>(portalspointsvert[portalid].size());
+        portalspointsvert[portalid].push_back(v);
+        vertMap[portalid].emplace(k, idx);
+        return idx;
+    };
+    auto computeLinearWatershed3D =[&](const VoxelGrid3D& sdf,VoxelGrid3D& labels) ->int {
+        int w = sdf.width;
+        int h = sdf.height;
+        int d = sdf.depth;
+
+        //seek maximum distance of the sdf
+        int32_t max_dist = 0;
+        for (int32_t val : sdf.data) {
+            if (val > max_dist) max_dist = val;
+        }
+        if(max_dist==INF)
+            std::cerr<<"invalid sdf: no solid cell at this resolution: increase octree depth"<<std::endl;
+
+        // SDF Bucket Sort
+        std::vector<std::vector<Point3D>> buckets(max_dist + 1);
+        for (int z = 0; z < d; ++z) {
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    int32_t dist = sdf.at(x, y, z);
+                    if (dist >= 0) { // ignore solid cell (dist == 0)
+                        buckets[dist].push_back({x, y, z});
+                    }
+                }
+            }
+        }
+
+        //same face ordering as fs
+        const int dx[] = {-1, 1, 0, 0, 0, 0};
+        const int dy[] = {0, 0, -1, 1, 0, 0};
+        const int dz[] = {0, 0, 0, 0, -1, 1};
+
+        int32_t next_label = 1;
+
+        //floodfill from maxdist to 0
+        for (int32_t current_dist = max_dist; current_dist >= 1; --current_dist) {
+            const auto& current_bucket = buckets[current_dist];
+
+            ///temporary points to propagate labels inside of a same bucket if necessary
+            //and find labels junction to insert portal
+            std::vector<Point3D> propagation_queue;
+
+            std::vector<Point3D> checkportal_queue;
+
+            for (const auto& pt : current_bucket) {
+                if (labels.at(pt.x, pt.y, pt.z) != UNLABELED) continue;
+
+                int32_t neighbor_label = UNLABELED;
+
+                // seek neighbors (at equal or greater distance) for an existing label
+                for (int i = 0; i < 6; ++i) {
+                    int nx = pt.x + dx[i];
+                    int ny = pt.y + dy[i];
+                    int nz = pt.z + dz[i];
+
+                    if (labels.isValid(nx, ny, nz)) {
+                        int32_t l = labels.at(nx, ny, nz);
+                        if (l > UNLABELED) {
+                            neighbor_label = l;
+                            break; // find existing label to attach to
+                        }
+                    }
+                }
+
+                if (neighbor_label > UNLABELED) {
+                    labels.at(pt.x, pt.y, pt.z) = neighbor_label;
+                    auto & v=voxels[pt.x+pt.y*dims+pt.z*dims*dims];
+                    graph->children[neighbor_label-1]->bounds.expandBy(v.node->bounds);
+                    graph->children[neighbor_label-1]->octNodes.insert(v.node);
+                    checkportal_queue.push_back(pt);
+                } else {
+                    // new local max : create a new label
+                    GraphNode * newgraphnode=new GraphNode(graph);
+                    // newgraphnode->bounds= getAABBFromXYZ(current.x_min, current.y_min, current.z_min,current.x_min, current.y_min, current.z_min, this->bounds);
+                    // AABB bmax = getAABBFromXYZ(current.x_max, current.y_max, current.z_max, current.x_max, current.y_max, current.z_max, this->bounds);
+                    // newgraphnode->bounds.max = bmax.max;
+                    // getOccupiedLeaves(getOccupiedLeaves,newgraphnode->bounds,*this,newgraphnode->octNodes);
+                    newgraphnode->label=next_label;
+                    auto & v=voxels[pt.x+pt.y*dims+pt.z*dims*dims];
+                    newgraphnode->bounds.expandBy(v.node->bounds);
+                    newgraphnode->octNodes.insert(v.node);
+                    graph->children.emplace_back(newgraphnode);
+                    labels.at(pt.x, pt.y, pt.z) = next_label++;
+                    propagation_queue.push_back(pt);
+                    checkportal_queue.push_back(pt);
+                }
+            }
+
+            // local propagation step (BFS) to manage "plates" with same max distance
+            size_t head = 0;
+            while (head < propagation_queue.size()) {
+                Point3D pt = propagation_queue[head++];
+                int32_t current_label = labels.at(pt.x, pt.y, pt.z);
+
+                for (int i = 0; i < 6; ++i) {
+                    int nx = pt.x + dx[i];
+                    int ny = pt.y + dy[i];
+                    int nz = pt.z + dz[i];
+
+                    if (labels.isValid(nx, ny, nz) )
+                    {
+                        auto nxyz =labels.at(nx, ny, nz);
+                        if( sdf.at(nx, ny, nz) == current_dist) {
+
+                            if (nxyz == UNLABELED) {
+                                labels.at(nx, ny, nz) = current_label;
+                                auto & v=voxels[nx+ny*dims+nz*dims*dims];
+                                graph->children[current_label-1]->bounds.expandBy(v.node->bounds);
+                                 graph->children[current_label-1]->octNodes.insert(v.node);
+                                propagation_queue.push_back({nx, ny, nz});
+
+                                checkportal_queue.push_back({nx, ny, nz});
+                            }
+                        }
+                    }
+                }
+            }
+            head=0;
+            while (head < checkportal_queue.size()) {
+                Point3D pt = checkportal_queue[head++];
+                int32_t current_label = labels.at(pt.x, pt.y, pt.z);
+
+                for (int i = 0; i < 6; ++i) {
+                    int nx = pt.x + dx[i];
+                    int ny = pt.y + dy[i];
+                    int nz = pt.z + dz[i];
+
+                    if (labels.isValid(nx, ny, nz) )
+                    {
+                        auto nxyz =labels.at(nx, ny, nz);
+                            //else potential portal
+                        if (nxyz != UNLABELED) {
+                            if(nxyz!=current_label){
+
+                                Portal * foundportal=nullptr;
+                                for(auto l:graph->children[current_label-1]->links) if((l->links[0]->label==nxyz &&l->links[1]->label==current_label)
+                                        || (l->links[1]->label==nxyz &&l->links[0]->label==current_label) )
+                                    {foundportal=l; break;}
+
+                                if(!foundportal)
+                                {
+                                    foundportal=new Portal();
+                                    foundportal->links[0]= graph->children[current_label-1].get();
+                                    foundportal->links[1]= graph->children[nxyz-1].get();
+                                    graph->children[current_label-1]->links.push_back(foundportal);
+                                    graph->children[nxyz-1]->links.push_back(foundportal);
+                                }
+
+                                //add vertices
+                                auto b = getAABBFromXYZ(pt.x, pt.y, pt.z,pt.x, pt.y, pt.z,this->bounds);
+                                Vec3 vCorner[8];
+                                vCorner[0] = {b.min.x, b.min.y, b.min.z};
+                                vCorner[1] = {b.max.x, b.min.y, b.min.z};
+                                vCorner[2] = {b.min.x, b.max.y, b.min.z};
+                                vCorner[3] = {b.max.x, b.max.y, b.min.z};
+                                vCorner[4] = {b.min.x, b.min.y, b.max.z};
+                                vCorner[5] = {b.max.x, b.min.y, b.max.z};
+                                vCorner[6] = {b.min.x, b.max.y, b.max.z};
+                                vCorner[7] = {b.max.x, b.max.y, b.max.z};
+                                const unsigned* triIdx = boxIndices + (i * 6);
+                                for (int t = 0; t < 6; ++t) {
+                                    unsigned cornerIdx = triIdx[t];
+                                    Vec3 const& corner = vCorner[cornerIdx];
+                                    //not dindexed triangles..have to postprocess
+                                    foundportal->portalGeometryIndices.push_back(foundportal->portalGeometryVertices.size());
+                                    foundportal->portalGeometryVertices.push_back(corner);
+                                }
+                            }
+                        }
+
+                    }
+                }
+                if(current_dist==1)
+                {
+                    ///populate solid nodes with solid neigbors
+                    for (int i = 0; i < 6; ++i) {
+                        int nx = pt.x + dx[i];
+                        int ny = pt.y + dy[i];
+                        int nz = pt.z + dz[i];
+
+                        if (labels.isValid(nx, ny, nz) ){
+                            auto vox=voxels[nx+ny*dims+nz*dims*dims];
+                            if(vox.boxid<0)
+                            {
+                                auto n=vox.node;
+                              //  while(n->depth>maxDepth-3) n=n->parent;
+                                graph->children[current_label-1]->bounds.expandBy(n->bounds);
+                                graph->children[current_label-1]->octNodes.insert(n);
+                            }
+                        }
+                    }
+
+                }
+            }
+
+        }
+        return next_label-1;
+    };
     //classified space in not convex rooms (but portals minimized)
     // later we map this space we the octree
     computeManhattanDistanceField(distancefield);
    int maxlabel= computeLinearWatershed3D(distancefield,labels);
     maxlabel++;
 
+
+
+
+    std::unordered_set<Portal*> processedPortals;
+    auto ocnodesize=(this->bounds.max.x-this->bounds.min.x)/(float)dims;
+    for(auto &gn:graph->children)
+    {
+        //index portal geometry
+        for(auto& po:gn->links)
+        {
+                if (!processedPortals.insert(po).second) continue;
+
+            std::vector<Vec3> tempvertice= po->portalGeometryVertices;
+            po->portalGeometryIndices.clear();
+           po->portalGeometryVertices.clear();
+            portalspointsvert[0].clear();
+           vertMap[0].clear();
+            for(auto& v:tempvertice)
+            {
+                po->bounds.expandBy(v);
+                std::uint32_t vid = addVertex(v,0);
+                // portalspointsindices[portalid].push_back(static_cast<decltype(portalspointsindices[0])::value_type>(vid));
+              portalspointsindices[0] .push_back(static_cast<uint>(vid));
+            }
+            po->portalGeometryVertices=portalspointsvert[0];
+            po->portalGeometryIndices=portalspointsindices[0];
+            portalspointsindices[0].clear();
+            portalspointsvert[0].clear();
+            vertMap[0].clear();
+        }
+        //grid inner cell over graph node bouns
+        {
+            auto gnodesize=gn->bounds.max-gn->bounds.min;
+            gnodesize.x=std::round(gnodesize.x/ocnodesize);
+            gnodesize.y=std::round(gnodesize.y/ocnodesize);
+            gnodesize.z=std::round(gnodesize.z/ocnodesize);
+            gn->griddims[0]=gnodesize.x;gn->griddims[1]=gnodesize.y;gn->griddims[2]=gnodesize.z;
+            gn->octGrid.resize(gn->griddims[0]*gn->griddims[1]*gn->griddims[2]);
+            for(auto & og:gn->octGrid)og=nullptr;
+            for(auto& oct:gn->octNodes)
+            {
+                //if(oct->boundpointsind.empty()) continue;//filter unoccupied
+                //find index in grid
+                int nodeidx[3];Vec3 ocoffset=oct->bounds.min-gn->bounds.min;
+                nodeidx[0]=std::round(ocoffset.x/ocnodesize);
+                nodeidx[1]=std::round(ocoffset.y/ocnodesize);
+                nodeidx[2]=std::round(ocoffset.z/ocnodesize);
+                gn->octGrid[nodeidx[0]+ nodeidx[1]*gn->griddims[0]  +nodeidx[2]*gn->griddims[0]*gn->griddims[1]  ]=oct;
+
+            }
+
+
+        }
+    }
+
+    {    //stats results
+        int portalcount = 0, maxportalcount = 0;
+        for(auto &g:graph->children){
+            assert(g->links.size()<MAX_PORTAL_PER_GRAPHNODE);
+            if(maxportalcount<g->links.size())
+                maxportalcount = g->links.size();
+            portalcount+=g.get()->links.size();
+        }
+        std::cout<<"graph size: "<<graph->children.size()<<" / portalcount: "<<portalcount<<std::endl;
+        std::cout<<"max connexity: "<<maxportalcount<<std::endl;
+    }
+    return;
     //classify leaves in Labels
     for(auto &l:leaves){
        if(l->occupied)continue;
@@ -1306,24 +1496,7 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
 
     /// portal creation
 //maxconnectivity
-#define MAX_PORTAL_PER_GRAPHNODE 100
-    std::unordered_map<Key, std::uint32_t, KeyHash> vertMap[MAX_PORTAL_PER_GRAPHNODE];
-    for(auto &vi:vertMap)vi.reserve(4096);
-    std::vector<Vec3> portalspointsvert[MAX_PORTAL_PER_GRAPHNODE];
-    std::vector <uint> portalspointsindices[MAX_PORTAL_PER_GRAPHNODE];
-    auto addVertex = [&](const Vec3& v, int portalid) -> std::uint32_t {
-        Key k;
-        static_assert(sizeof(float) == sizeof(std::uint32_t), "requires 32-bit float");
-        memcpy(&k.x, &v.x, sizeof(float));
-        memcpy(&k.y, &v.y, sizeof(float));
-        memcpy(&k.z, &v.z, sizeof(float));
-        auto it = vertMap[portalid].find(k);
-        if (it != vertMap[portalid].end()) return it->second;
-        std::uint32_t idx = static_cast<std::uint32_t>(portalspointsvert[portalid].size());
-        portalspointsvert[portalid].push_back(v);
-        vertMap[portalid].emplace(k, idx);
-        return idx;
-    };
+
     //create portals between graph node in f face
     auto curgraph= graph->children.begin();
     auto createportal=[&](Boxfield& v,int f,//uint dirx, uint diry, uint dirz,
@@ -2012,34 +2185,35 @@ rbuildBoundGeometry(rbuildBoundGeometry, root_.get(), fromlevel);
 
      if(maxDepth_>fromlevel)   buildBoundGeometrylod();//build lod 0
      bool haveprune=false;
-     while(maxDepth_-1>fromlevel)//tfor(uint8_t curlod = fromlevel+1; curlod < maxDepth_; ++curlod)
-     {
-         //prune last level
-         auto newdepth=maxDepth_-1; haveprune=false;
-         auto prune = [&](auto&& self, OctreeNode* node) -> void {
+     auto prune = [&](auto&& self, OctreeNode* node, uint8_t ndepth) -> void {
 
-             if(!node->terminal()){
-             if(node->depth<newdepth){
-                 for (const auto& c : node->children) self(self,c.get());
+         if(!node->terminal()){
+             if(node->depth<ndepth){
+                 for (const auto& c : node->children) self(self,c.get(),ndepth);
                  return;
              }
 
              //to prune
 
-                 //debug
-                 for (const auto& c : node->children)  if(!c->terminal())
-                         newdepth = node->depth;//fok
+             //debug
+             // for (const auto& c : node->children)  if(!c->terminal())
+             //         newdepth = node->depth;//fok
 
-                 bool alloqp=true;
-                 for (const auto& c : node->children)if(!c->occupied){ alloqp=false;break;}
+             bool alloqp=true;
+             for (const auto& c : node->children)if(!c->occupied){ alloqp=false;break;}
 
-                 node->occupied = alloqp;
-                 for (  auto& c : node->children) c = nullptr; //smart pointer deref
-                 haveprune=true;
-             }
-         };
+             node->occupied = alloqp;
+             for (  auto& c : node->children) c = nullptr; //smart pointer deref
+             haveprune=true;
+         }
+     };
 
-         prune(prune,root_.get());
+     while(maxDepth_-1>fromlevel)//tfor(uint8_t curlod = fromlevel+1; curlod < maxDepth_; ++curlod)
+     {
+         //prune last level
+         uint8_t newdepth=maxDepth_-1; haveprune=false;
+
+         prune(prune,root_.get(),newdepth);
          maxDepth_=newdepth;
 
          if(!haveprune)//same geometry as last level
@@ -2049,6 +2223,10 @@ rbuildBoundGeometry(rbuildBoundGeometry, root_.get(), fromlevel);
          buildBoundGeometrylod();//build lod 0
 
      }
+
+    prune( prune,root_.get(),maxDepth_-1);
+    maxDepth_--;
+
  }
 
 // Writes the octree to a binary file
@@ -2546,12 +2724,25 @@ CompiledGraph* CompiledGraph::build(const CompiledOctree& refoctree, const Graph
         };
 
 
-        for( auto &ocnode: sourceNode->octNodes)
+        targetNode.gridDims[0]=sourceNode->griddims[0];
+        targetNode.gridDims[1]=sourceNode->griddims[1];
+        targetNode.gridDims[2]=sourceNode->griddims[2];
+        // for( auto &ocnode: sourceNode->octNodes)
+        // {
+        //     //find compiled ocnodes representing
+        //     NodeId c=findCompiled(findCompiled,*ocnode,refoctree.node(0),0);
+        //     if(c==InvalidNode) std::cerr<<"GraphBuild: node referenced in graph not found in compiled Octree"<<std::endl;
+        //     else targetNode.octNodes.push_back(c);
+        // }
+        targetNode.octGrid.resize(sourceNode->octGrid.size());
+        auto targetgridit=targetNode.octGrid.begin();
+        for( auto &ocnode: sourceNode->octGrid)
         {
+            if(ocnode==nullptr){*targetgridit++=InvalidNode; continue;}
             //find compiled ocnodes representing
             NodeId c=findCompiled(findCompiled,*ocnode,refoctree.node(0),0);
             if(c==InvalidNode) std::cerr<<"GraphBuild: node referenced in graph not found in compiled Octree"<<std::endl;
-            else targetNode.octNodes.push_back(c);
+            else *targetgridit++=c;
         }
     }
     ///validate built
@@ -2591,11 +2782,16 @@ bool CompiledGraphSerializer::saveToFile(const CompiledGraph& graph, const std::
         out.write(reinterpret_cast<const char*>(&node.bounds), sizeof(node.bounds));
 
         // Vecteur : nodepointers
-        std::size_t sizeNodePtrs = node.octNodes.size();
-        out.write(reinterpret_cast<const char*>(&sizeNodePtrs), sizeof(sizeNodePtrs));
-        if (sizeNodePtrs > 0) {
-            out.write(reinterpret_cast<const char*>(node.octNodes.data()), sizeNodePtrs * sizeof(NodeId));
-        }
+        // std::size_t sizeNodePtrs = node.octNodes.size();
+        // out.write(reinterpret_cast<const char*>(&sizeNodePtrs), sizeof(sizeNodePtrs));
+        // if (sizeNodePtrs > 0) {
+        //     out.write(reinterpret_cast<const char*>(node.octNodes.data()), sizeNodePtrs * sizeof(NodeId));
+        // }
+        out.write(reinterpret_cast<const char*>(&node.gridDims[0]), sizeof(node.gridDims[0]));
+        out.write(reinterpret_cast<const char*>(&node.gridDims[1]), sizeof(node.gridDims[0]));
+        out.write(reinterpret_cast<const char*>(&node.gridDims[2]), sizeof(node.gridDims[0]));
+        if(node.octGrid.size()>0)
+            out.write(reinterpret_cast<const char*>(node.octGrid.data()), node.octGrid.size() * sizeof(NodeId));
 
         // Vecteur : portalpointers
         std::size_t sizePortalPtrs = node.portalpointers.size();
@@ -2662,13 +2858,19 @@ bool CompiledGraphSerializer::loadFromFile(CompiledGraph& graph, const std::stri
         in.read(reinterpret_cast<char*>(&node.bounds), sizeof(node.bounds));
 
         // Vecteur : octNodes
-        std::size_t sizeNodePtrs = 0;
-        in.read(reinterpret_cast<char*>(&sizeNodePtrs), sizeof(sizeNodePtrs));
-        node.octNodes.resize(sizeNodePtrs);
-        if (sizeNodePtrs > 0) {
-            in.read(reinterpret_cast<char*>(node.octNodes.data()), sizeNodePtrs * sizeof(NodeId));
+        //std::size_t sizeNodePtrs = 0;
+        //in.read(reinterpret_cast<char*>(&sizeNodePtrs), sizeof(sizeNodePtrs));
+        // node.octNodes.resize(sizeNodePtrs);
+        // if (sizeNodePtrs > 0) {
+        //     in.read(reinterpret_cast<char*>(node.octNodes.data()), sizeNodePtrs * sizeof(NodeId));
+        // }
+        in.read(reinterpret_cast<char*>(&node.gridDims[0]), sizeof(node.gridDims[0]));
+        in.read(reinterpret_cast<char*>(&node.gridDims[1]), sizeof(node.gridDims[1]));
+        in.read(reinterpret_cast<char*>(&node.gridDims[2]), sizeof(node.gridDims[2]));
+        node.octGrid.resize(node.gridDims[0]*node.gridDims[1]*node.gridDims[2]);
+        if ( node.octGrid.size() > 0) {
+            in.read(reinterpret_cast<char*>(node.octGrid.data()), node.octGrid.size() * sizeof(NodeId));
         }
-
         // Vecteur : portalpointers
         std::size_t sizePortalPtrs = 0;
         in.read(reinterpret_cast<char*>(&sizePortalPtrs), sizeof(sizePortalPtrs));

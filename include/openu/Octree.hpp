@@ -209,11 +209,12 @@ struct GraphNode {
     GraphNode * parent {nullptr};
     std::vector<Portal * > links {};
     std::vector<std::unique_ptr<GraphNode> > children {};
-
+    uint32_t label;
     AABB bounds{};
     GraphNode(GraphNode*parentr):parent(parentr){}
     std::set<OctreeNode*> octNodes;
-
+    std::vector<OctreeNode*> octGrid;//spatial grid of octree leaves
+    uint griddims[3];
     //generation runtime
     //BoxI ibox;
 };
@@ -457,7 +458,9 @@ using PortalId = std::uint32_t;
 
 struct CompiledGraphNode {
     AABB bounds{};
-    std::vector<NodeId> octNodes{};
+    //std::vector<NodeId> octNodes{};
+    std::vector<NodeId> octGrid; //grid of octreenode indices
+    uint gridDims[3];        //grid dimensions
     std::vector<PortalId> portalpointers{};
     bool visited{false};
 };
