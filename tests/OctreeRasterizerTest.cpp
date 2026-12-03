@@ -280,6 +280,12 @@ const float projection[16] = {
         SoAVertexLayout);
 
 
+    ///test testrectportal
+    std::vector<float> rect={{ 0.25,  0.5, 0.25,  0.4}};
+
+    assert(!rasterizer.maskedOcclusionCulling().TestRectAgainstPortalBuffer(rect[0],rect[1],rect[2],rect[3]));
+    assert(rasterizer.maskedOcclusionCulling().TestRectAgainstPortalBuffer(rect[0],rect[1],rect[2],0.5));
+
     unsigned char  udepth2[256*256*3];
 
 
