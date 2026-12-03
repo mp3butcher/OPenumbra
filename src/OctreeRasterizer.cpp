@@ -28,32 +28,28 @@ ClipVertex transform(const Vec3& p, const Mat4& m) {
     };
 }
 
-
-
 Frustum extractFrustum(const Mat4& clip) {
     Frustum frustum;
-
-    // Extraction basée sur les lignes de la matrice (indices : [ligne][colonne])
-    // Gauche
+    // Left
     frustum.planes[0].normal = Vec3(clip.m[3 +4* 0] + clip.m[0 +4* 0], clip.m[3 +4* 1] + clip.m[0 +4* 1], clip.m[3 +4* 2] + clip.m[0 +4* 2]);
     frustum.planes[0].d      = clip.m[3 +4* 3] + clip.m[0 +4* 3];
-    // Droite
+    // Right
     frustum.planes[1].normal = Vec3(clip.m[3 +4* 0] - clip.m[0 +4* 0], clip.m[3 +4* 1] - clip.m[0 +4* 1], clip.m[3 +4* 2] - clip.m[0 +4* 2]);
     frustum.planes[1].d      = clip.m[3 +4* 3] - clip.m[0 +4* 3];
-    // Bas
+    // Bottom
     frustum.planes[2].normal = Vec3(clip.m[3 +4* 0] + clip.m[1 +4* 0], clip.m[3 +4* 1] + clip.m[1 +4* 1], clip.m[3 +4* 2] + clip.m[1 +4* 2]);
     frustum.planes[2].d      = clip.m[3 +4* 3] + clip.m[1 +4* 3];
-    // Haut
+    // Top
     frustum.planes[3].normal = Vec3(clip.m[3 +4* 0] - clip.m[1 +4* 0], clip.m[3 +4* 1] - clip.m[1 +4* 1], clip.m[3 +4* 2] - clip.m[1 +4* 2]);
     frustum.planes[3].d      = clip.m[3 +4* 3] - clip.m[1 +4* 3];
-    // Near (Proche : -1 <= z en espace homogène OpenGL)
+    // Near (-1 <= z in OpenGL homogenous space)
     frustum.planes[4].normal = Vec3(clip.m[3 +4* 0] + clip.m[2 +4* 0], clip.m[3 +4* 1] + clip.m[2 +4* 1], clip.m[3 +4* 2] + clip.m[2 +4* 2]);
     frustum.planes[4].d      = clip.m[3 +4* 3] + clip.m[2 +4* 3];
-    // Far (Lointain : z <= 1 en espace homogène OpenGL)
+    // Far (z <= 1 ein OpenGL homogenous space)
     frustum.planes[5].normal = Vec3(clip.m[3 +4* 0] - clip.m[2 +4* 0], clip.m[3 +4* 1] - clip.m[2 +4* 1], clip.m[3 +4* 2] - clip.m[2 +4* 2]);
     frustum.planes[5].d      = clip.m[3 +4* 3] - clip.m[2 +4* 3];
 
-    // Normalisation indispensable pour le calcul exact des boîtes englobantes
+    // Normalisation required for AABB frustum culling
     for (auto& plane : frustum.planes) {
         float invLength = 1.0f / std::sqrt(plane.normal.x * plane.normal.x +
                                            plane.normal.y * plane.normal.y +
@@ -68,28 +64,25 @@ Frustum extractFrustum(const Mat4& clip) {
 }
 
 bool aabbIntersectsFrustum(const AABB& box, const Frustum& frustum) {
-    // Calcul du centre et des demi-extensions de la boîte
     Vec3 center  = (box.max + box.min) * 0.5f;
     Vec3 extents = (box.max - box.min) * 0.5f;
 
     for (const auto& plane : frustum.planes) {
-        // Projection du rayon de l'AABB sur la normale du plan (toujours positif)
+        // radius projection of AABB on plane normal
         float projectionRadius = extents.x * std::abs(plane.normal.x) +
                                  extents.y * std::abs(plane.normal.y) +
                                  extents.z * std::abs(plane.normal.z);
 
-        // Si le centre de la boîte est plus loin derrière le plan que son propre rayon,
-        // la boîte est intégralement en dehors du frustum.
         if (plane.distance(center) < -projectionRadius) {
             return false;
         }
     }
 
-    // La boîte est visible (partiellement ou totalement)
+    // Box visible
     return true;
 }
 
-
+//dirty approximation: return true only if a corners intersect frustum
 bool aabbIntersectsFrustum(const AABB& box, const Mat4& clip) {
     for (const Vec3& p : corners(box)) {
         const ClipVertex q = transform(p, clip);
@@ -237,21 +230,21 @@ std::vector<const CompiledNode*> OctreeRasterizer::visibleCells(const CompiledOc
     return visible;
 }
 const Vec3 faceNormales[6] = {
-    {0.0f, 0.0f, -1.0f}, // Avant
-    {0.0f, 0.0f, 1.0f},  // Arrière
-    {0.0f, -1.0f, 0.0f}, // Bas
-    {0.0f, 1.0f, 0.0f},  // Haut
-    {-1.0f, 0.0f, 0.0f}, // Gauche
-    {1.0f, 0.0f, 0.0f}   // Droite
+    {0.0f, 0.0f, -1.0f}, // Front
+    {0.0f, 0.0f, 1.0f},  // Back
+    {0.0f, -1.0f, 0.0f}, // Bottom
+    {0.0f, 1.0f, 0.0f},  // Top
+    {-1.0f, 0.0f, 0.0f}, // Left
+    {1.0f, 0.0f, 0.0f}   // Right
 };
 
 const unsigned cubeFacesIndices[6][6] = {
-    {0,1,2, 1,3,2}, // Face Avant  (Z min)
-    {4,6,5, 5,6,7}, // Face Arrière (Z max)
-    {0,4,1, 1,4,5}, // Face Bas     (Y min)
-    { 2,3,6, 3,7,6}, // Face Haut    (Y max)
-    {0,2,4, 2,6,4}, // Face Gauche  (X min)
-    {1,5,3, 3,5,7}  // Face Droite  (X max)
+    {0,1,2, 1,3,2}, // Front Face  (Z min)
+    {4,6,5, 5,6,7}, // Back Face   (Z max)
+    {0,4,1, 1,4,5}, // Bottom Face (Y min)
+    { 2,3,6, 3,7,6},// Top Face    (Y max)
+    {0,2,4, 2,6,4}, // Left Face   (X min)
+    {1,5,3, 3,5,7}  // Right Face  (X max)
 };
 RasterizedOctree OctreeRasterizer::rasterizeNodes(const std::vector<const OctreeNode*>& nodes, const ViewPoint& view) {
     RasterizedOctree result;
@@ -264,26 +257,23 @@ RasterizedOctree OctreeRasterizer::rasterizeNodes(const std::vector<const Octree
     for (const OctreeNode* node : nodes) {
 
         if (!node || !node->occupied) continue;
-        // Reprenez vos vraies bornes d'origine (SANS le shrink de 0.9)
         const auto points = corners(node->bounds);
         for (std::size_t i = 0; i < points.size(); ++i) {
             vertices[i] = transform(points[i], clip);
         }
 
         std::vector<uint> indices;
-        // Calcul du vecteur allant du centre du nœud vers la caméra (en World Space)
         Vec3 nodeCenter = (node->bounds.min + node->bounds.max) * 0.5f;
         Vec3 toCamera = view.cameraPosition() - nodeCenter;
 
 
-        // On cherche quelles faces regardent la caméra (produit scalaire > 0)
-        for (int f = 5; f >= 0; --f) {
+        for (int f = 0; f <6; ++f) {
             float dot = faceNormales[f].x * toCamera.x +
                         faceNormales[f].y * toCamera.y +
                         faceNormales[f].z * toCamera.z;
 
             if (dot > 0.0f)
-            { // La face est orientée vers la caméra !
+            {
                 // moc_->RenderTriangles(
                 //     reinterpret_cast<const float*>(vertices.data()),
                 //     cubeFacesIndices[f],
@@ -503,10 +493,7 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
     //init portalmask to 1
     uint portalmasksize = moc_->GetPortalMaskBufferWordCount();
     uint * portalmask=new uint[portalmasksize];
-    // uint * portalmask2=new uint[portalmasksize];
     memset(portalmask,0xFFFFFFFF,sizeof(uint)*portalmasksize);
-    //for(int i=0; i<portalmasksize;i++)portalmask[i]=0xFFFFFFFF;
-    // for(int i=0; i<portalmasksize;i++)portalmask2[i]=0xFFFFFFFF;
 
 
     const Vec3 cameraPos = view.cameraPosition();
@@ -526,7 +513,9 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                 graph.currentcell=&c;
         }
     }
-    else if(!graph.currentcell->bounds.contains(cameraPos)){
+    //TODO detect portal proximity because of cell overlapping
+    else if(!posInCell(*graph.currentcell,cameraPos))//graph.currentcell->bounds.contains(cameraPos)){
+    {
         //currentcell changed: seek portals
         CompiledGraphNode *newcurrent{nullptr};
         for(auto &p:graph.currentcell->portalpointers)
@@ -566,10 +555,8 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
 
     struct BFSTask {
         CompiledGraphNode* cell;
-        unsigned int* inherited_mask; // Le masque spécifique hérité pour cette branche
+        unsigned int* inherited_mask;
         float distance_to_camera;
-        //BFSTask(CompiledGraphNode*n,float d):cell(n),distance_to_camera(d){};
-        // Comparateur pour trier du plus proche au plus loin (Min-Heap)
         bool operator>(const BFSTask& other) const {
             return distance_to_camera > other.distance_to_camera;
         }
@@ -586,9 +573,6 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
 
     auto drawportals=[&](CompiledGraphNode&currentcell, unsigned int* cur_inherited_mask,float dist )->void{
         candidatecells.clear();
-        // On prépare un conteneur pour fusionner tous les portails de CETTE cellule
-      //  unsigned int* local_cell_portals = new unsigned int[portalmasksize];
-      //  memset(local_cell_portals, 0, portalmasksize * sizeof(unsigned int)); // Initialisé à 0 (opaque)
 
         bool dynamic_portal_opened = false;
         moc_->ClearPortalBuffer();
@@ -603,7 +587,6 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
             float yMin = portal.bounds.min.y, yMax = portal.bounds.max.y;//+theta*extents.x;
             float zMin = portal.bounds.min.z, zMax = portal.bounds.max.z;//+theta*extents.x;
 
-            // 3. Projection directe des 8 sommets (déroulée pour le cache CPU)
             ClipVertex q0 = transform(Vec3(xMin, yMin, zMin) , clip);
             ClipVertex q1 = transform(Vec3(xMax, yMin, zMin) , clip);
             ClipVertex q2 = transform(Vec3(xMin, yMax, zMin) , clip);
@@ -615,18 +598,16 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
             float iw0 = 1.0f / q0.w; float iw1 = 1.0f / q1.w; float iw2 = 1.0f / q2.w; float iw3 = 1.0f / q3.w;
             float iw4 = 1.0f / q4.w; float iw5 = 1.0f / q5.w; float iw6 = 1.0f / q6.w; float iw7 = 1.0f / q7.w;
 
-            // 6. Recherche ultra-rapide des extrêmes NDC
+            // NDC extremas
             float xmin = std::min({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
             float xmax = std::max({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
             float ymin = std::min({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
             float ymax = std::max({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
             float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
             float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
-            //   nearestW=std::max(0.0001f, nearestW);
-            //   if(faresttW>0.0001f && moc_->TestRect(xmin, ymin, xmax, ymax, nearestW) == MaskedOcclusionCulling::VISIBLE)
 
-            // if(!( nearestW<0.0001f|| moc_->TestRect(xmin, ymin, xmax, ymax, std::max(0.0001f, nearestW)) == MaskedOcclusionCulling::VISIBLE))
-            //     continue;
+             if(!( nearestW<0.0001f|| moc_->TestRect(xmin, ymin, xmax, ymax, std::max(0.0001f, nearestW)) == MaskedOcclusionCulling::VISIBLE))
+                 continue;
 
             CompiledGraphNode*nextcell=nullptr;
             for(auto&l:portal.link)
@@ -638,72 +619,40 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
             candidatecells.emplace_back(nextcell);
             if (!portal.boundpointsind.empty()) {
                 // auto distv= (cameraPos-portal.bounds.center());
-                MaskedOcclusionCulling::VertexLayout SoAVertexLayout(12, 4, 8);// (sizeof(float), 3 * sizeof(float), 6 * sizeof(float));
 
-                auto starti=0;//portal.boundlodcount[lodselected];
-                auto endi=portal.boundpointsind.size();//.boundlodcount[lodselected+1];
-                if(starti!=endi)
-                    moc_->RenderTrianglesToPortalBuffer(
-                        reinterpret_cast<const float *>(portal.boundpointsvert.data()),
-                        &portal.boundpointsind[starti], //node.boundpointsind
-                        (endi-starti)/3, //node.boundpointsind.size() / 3,
-                        clip.m,
-                        MaskedOcclusionCulling:: BACKFACE_NONE,//CCW,
-                        MaskedOcclusionCulling::CLIP_PLANE_ALL,
-                        cur_inherited_mask,//   cur_inherited_mask,
-                        SoAVertexLayout);
-                // OR current portalbuffer with local_cell_portals
-                //  moc_->CombinePortalBuffers(local_cell_portals);
+                moc_->RenderTrianglesToPortalBuffer(reinterpret_cast<const float *>(portal.boundpointsvert.data()),
+                                                    portal.boundpointsind.data(),
+                                                    portal.boundpointsind.size() / 3,
+                                                    clip.m,
+                                                    MaskedOcclusionCulling::BACKFACE_NONE, //CCW,
+                                                    MaskedOcclusionCulling::CLIP_PLANE_ALL,
+                                                    nullptr, //   cur_inherited_mask,
+                                                    MaskedOcclusionCulling::VertexLayout(12, 4, 8));
                 dynamic_portal_opened = true;
             }
         }
-        if (!dynamic_portal_opened) {
-          //  delete[] cur_inherited_mask;
-           // delete[] local_cell_portals;
+        if (!dynamic_portal_opened)
             return;
-        }
 
-        //get current portal buffer as next mask
-     //   memcpy(local_cell_portals,moc_->GetPortalMaskBuffer(),sizeof(uint)*portalmasksize);
-        std::cerr<<"adding "<<candidatecells.size()<<" in frustum cells on "<<currentcell.portalpointers.size()<<std::endl;
+        //std::cout<<"adding "<<candidatecells.size()<<" in frustum cells on "<<currentcell.portalpointers.size()<<std::endl;
+
         for(auto &next_cell:candidatecells){
-
-
             renderGridFrontToBack(*next_cell,cameraPos,tree,frustum,clip, dist+1);
 
             unsigned int* next_branch_mask = new unsigned int[portalmasksize];
             memcpy(next_branch_mask, moc_->GetPortalMaskBuffer(), portalmasksize * sizeof(unsigned int));
             bfs_queue.push({next_cell, next_branch_mask, dist+1});
         }
-       // delete[] cur_inherited_mask;
-      //  delete[] local_cell_portals;
     };
 
     std::vector< CompiledGraphNode*> neighbors;
     std::vector<CompiledGraphNode*> visitedcells;
 
-
-
     renderGridFrontToBack(*graph.currentcell,cameraPos,tree,frustum,clip,0);
-    // for(auto&nodeid:graph.currentcell->octNodes)
-    // {
-    //     renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
-    //     auto node=tree.node(nodeid);
-    //     node.visited=true;
-    //     visitednodes.push_back(&node);
-    // }
 
-
-    //DRaw portals
     drawportals(*graph.currentcell,portalmask,0);
     delete [] portalmask;
-    // for(auto &n:neighbors){
-    //     unsigned int* next_branch = new unsigned int[portalmasksize];
-    //     memcpy(next_branch, portalmask, portalmasksize * sizeof(unsigned int));
-    //      bfs_queue.push({n, next_branch, 1});
-    // }
 
-    //auto drawGraphCell=[&](auto &&self, CompiledGraphNode&currentcell)->void
     bool recurs=true;
     if(recurs)   while(!bfs_queue.empty())
         {
@@ -717,54 +666,13 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
 
             bfs_queue.pop();
             if (currentcell.visited) {
-                delete[] cur_inherited_mask; // Nettoyage de la mémoire si déjà visité
+                delete[] cur_inherited_mask;
                 continue;
             }
 
             currentcell.visited = true;
             visitedcells.push_back(&currentcell);
 
-            // for(auto &nodeid:currentcell.octNodes){
-            //     auto node=tree.node(nodeid);
-            //     if(node.visited)continue;
-            //     //test oct bounds against drawn portals
-            //     float xMin = node.bounds.min.x, xMax = node.bounds.max.x;//+theta*extents.x;
-            //     float yMin = node.bounds.min.y, yMax = node.bounds.max.y;//+theta*extents.x;
-            //     float zMin = node.bounds.min.z, zMax = node.bounds.max.z;//+theta*extents.x;
-
-            //     ClipVertex q0 = transform(Vec3(xMin, yMin, zMin) , clip);
-            //     ClipVertex q1 = transform(Vec3(xMax, yMin, zMin) , clip);
-            //     ClipVertex q2 = transform(Vec3(xMin, yMax, zMin) , clip);
-            //     ClipVertex q3 = transform(Vec3(xMax, yMax, zMin) , clip);
-            //     ClipVertex q4 = transform(Vec3(xMin, yMin, zMax) , clip);
-            //     ClipVertex q5 = transform(Vec3(xMax, yMin, zMax) , clip);
-            //     ClipVertex q6 = transform(Vec3(xMin, yMax, zMax) , clip);
-            //     ClipVertex q7 = transform(Vec3(xMax, yMax, zMax) , clip);
-
-            //     float iw0 = 1.0f / q0.w; float iw1 = 1.0f / q1.w; float iw2 = 1.0f / q2.w; float iw3 = 1.0f / q3.w;
-            //     float iw4 = 1.0f / q4.w; float iw5 = 1.0f / q5.w; float iw6 = 1.0f / q6.w; float iw7 = 1.0f / q7.w;
-
-            //     // extremas NDC
-            //     float xmin = std::min({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
-            //     float xmax = std::max({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
-            //     float ymin = std::min({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
-            //     float ymax = std::max({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
-            //     float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
-            //     float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
-            //     node.visited=true;
-            //     visitednodes.push_back(&node);
-            //      if( faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax))// == MaskedOcclusionCulling::VISIBLE)
-            //     {
-            //         renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
-
-            //     }
-            //     //    else{  std::cerr<<"culling cotree node against portal"<<std::endl;    }
-            // }
-
-            /// render Gridnodes from front to back
-
-            // moc_->ClearPortalBuffer();
-            //DRaw portals
             drawportals(currentcell,cur_inherited_mask,currentdist);
 
             delete [] cur_inherited_mask;
@@ -775,15 +683,13 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
     //cleaning
     for(auto&v:visitedcells)v->visited=false;
     for(auto&v:visitednodes)v->visited=false;
-    // delete[] portalmask;
 
     result.width = width_; result.height = height_;
 
-
     result.depth.resize(static_cast<std::size_t>(width_) * height_);
-  moc_->ComputePixelDepthBuffer(result.depth.data(), false);
-     // moc_->ComputePixelPortalBuffer(result.depth.data(), false);
+    moc_->ComputePixelDepthBuffer(result.depth.data(), false);
     return result;
+
 }
 std::array<ClipVertex, 8> vertices{};
 std::array<uint, 36> indices{};
@@ -849,7 +755,6 @@ RasterizedOctree OctreeRasterizer::rasterize(const CompiledOctree& tree, const V
         {
 
             nbvisibles++;
-            // Reprenez vos vraies bornes d'origine (SANS le shrink de 0.9)
             const auto points = corners(node.bounds);
             for (std::size_t i = 0; i < points.size(); ++i)
             {
@@ -858,11 +763,9 @@ RasterizedOctree OctreeRasterizer::rasterize(const CompiledOctree& tree, const V
 
            // std::array<uint, 36> indices{};
             uint curidx = 0;
-            // Calcul du vecteur allant du centre du nœud vers la caméra (en World Space)
             Vec3 nodeCenter = (node.bounds.min + node.bounds.max) * 0.5f;
             Vec3 toCamera = pos - nodeCenter;
 
-            // On cherche quelles faces regardent la caméra (produit scalaire > 0)
             for (int f = 0; f < 6; ++f)
             {
                 float dot = faceNormales[f].x * toCamera.x +
@@ -888,7 +791,6 @@ RasterizedOctree OctreeRasterizer::rasterize(const CompiledOctree& tree, const V
             float yMin = node.bounds.min.y, yMax = node.bounds.max.y;//+theta*extents.x;
             float zMin = node.bounds.min.z, zMax = node.bounds.max.z;//+theta*extents.x;
 
-            // 3. Projection directe des 8 sommets (déroulée pour le cache CPU)
             ClipVertex q0 = transform(openu::Vec3(xMin, yMin, zMin) , clip);
             ClipVertex q1 = transform(Vec3(xMax, yMin, zMin) , clip);
             ClipVertex q2 = transform(Vec3(xMin, yMax, zMin) , clip);
@@ -898,40 +800,18 @@ RasterizedOctree OctreeRasterizer::rasterize(const CompiledOctree& tree, const V
             ClipVertex q6 = transform(Vec3(xMin, yMax, zMax) , clip);
             ClipVertex q7 = transform(Vec3(xMax, yMax, zMax) , clip);
 
-                // Stratégie de repli conservative à plein écran (identique à votre code)
-                // visible= rasterizer->moc_->TestRect(-1.0f, -1.0f, 1.0f, 1.0f, 0.0001f) == MaskedOcclusionCulling::VISIBLE;
-                // 5. Division perspective immédiate (plus besoin de tester si q.w > 0)
                 float iw0 = 1.0f / q0.w; float iw1 = 1.0f / q1.w; float iw2 = 1.0f / q2.w; float iw3 = 1.0f / q3.w;
                 float iw4 = 1.0f / q4.w; float iw5 = 1.0f / q5.w; float iw6 = 1.0f / q6.w; float iw7 = 1.0f / q7.w;
 
-                // 6. Recherche ultra-rapide des extrêmes NDC
                 float xmin = std::min({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
                 float xmax = std::max({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
                 float ymin = std::min({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
                 float ymax = std::max({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
                 float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
                 float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
-             //   nearestW=std::max(0.0001f, nearestW);
-             //   if(faresttW>0.0001f && moc_->TestRect(xmin, ymin, xmax, ymax, nearestW) == MaskedOcclusionCulling::VISIBLE)
 
                 if( nearestW<0.0001f|| moc_->TestRect(xmin, ymin, xmax, ymax, std::max(0.0001f, nearestW)) == MaskedOcclusionCulling::VISIBLE)
-            // float xmin, ymin, xmax, ymax, nearestW;
-            // xmin = ymin = std::numeric_limits<float>::infinity();
-            // xmax = ymax = -std::numeric_limits<float>::infinity();
-            // nearestW = std::numeric_limits<float>::infinity();
-            // bool front = false, behind = false;
-            // for (const Vec3& p : corners(node.bounds)) {
-            //     const ClipVertex q = transform(p, clip);
-            //     if (q.w > 0.0f) {
-            //         front = true;
-            //         xmin = std::min(xmin, q.x / q.w); xmax = std::max(xmax, q.x / q.w);
-            //         ymin = std::min(ymin, q.y / q.w); ymax = std::max(ymax, q.y / q.w);
-            //         nearestW = std::min(nearestW, q.w);
-            //     } else behind = true;
-            // }
-            // if (!front)  continue;
-            // if (behind) { xmin = -1.0f; ymin = -1.0f; xmax = 1.0f; ymax = 1.0f; nearestW = 0.0001f; }
-            // if( moc_->TestRect(xmin, ymin, xmax, ymax, nearestW) == MaskedOcclusionCulling::VISIBLE)
+
                 for (std::size_t face = 0; face < 6; ++face)
                 {
                     const std::uint32_t begin = node.neighborBegin[face];
@@ -1021,11 +901,9 @@ void OctreeRasterizer::renderNodeRecursive(const CompiledOctree& tree, NodeId id
             }
 
             uint curidx = 0;
-            // Calcul du vecteur allant du centre du nœud vers la caméra (en World Space)
             Vec3 nodeCenter = (node.bounds.min + node.bounds.max) * 0.5f;
             Vec3 toCamera = cameraPos - nodeCenter;
 
-            // On cherche quelles faces regardent la caméra (produit scalaire > 0)
             for (int f = 0; f < 6; ++f)
             {
                 float dot = faceNormales[f].x * toCamera.x +
@@ -1068,21 +946,17 @@ void OctreeRasterizer::renderNodeRecursive(const CompiledOctree& tree, NodeId id
     float ymax = std::max({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
     float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
     float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
-    // nearestW=std::max(0.0001f, nearestW);
-    // if(faresttW>0.0001f && moc_->TestRect(xmin, ymin, xmax, ymax, nearestW) == MaskedOcclusionCulling::VISIBLE)
 
     if( nearestW<0.0001f|| moc_->TestRect(xmin, ymin, xmax, ymax, std::max(0.001f, nearestW)) == MaskedOcclusionCulling::VISIBLE)
     {
-        // 3. C'est un nœud interne : Calcul de l'ordre de visite des 8 enfants (Front-to-Back)
         Vec3 center = node.bounds.center();
 
-        // Détermination de l'index de l'enfant dans lequel se trouve la caméra par rapport au centre
         std::uint8_t closestChildIndex = 0;
         if (cameraPos.x >= center.x) closestChildIndex |= 1u;
         if (cameraPos.y >= center.y) closestChildIndex |= 2u;
         if (cameraPos.z >= center.z) closestChildIndex |= 4u;
 
-        // L'opérateur XOR (^) applique l'ordre optimal du plus proche au plus lointain
+        // XOR (^) to draw front to back
         for (std::uint8_t i = 0; i < 8; ++i) {
             std::uint8_t childOrder = i ^ closestChildIndex;
             NodeId childId = node.children[childOrder];

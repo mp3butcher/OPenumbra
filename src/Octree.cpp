@@ -106,11 +106,7 @@ struct Point3D {
     int x, y, z;
 };
 
-/**
- * Watershed algorithm optimised in O(N) via Bucket Sort (discrete sweep from MaxDist to 1)
- * detect seed on the fly if neighbirs have no labels
- * @return lastlabel used
- */
+
 
 constexpr int32_t UNLABELED = 0;
 struct CompressedAABB
@@ -432,6 +428,11 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
         vertMap[portalid].emplace(k, idx);
         return idx;
     };
+    /**
+     * Watershed algorithm optimised for Manhattan distance fieldin O(N) via Bucket Sort (discrete sweep from MaxDist to 1)
+     * detect seed on the fly if neighbirs have no labels
+     * @return lastlabel used
+     */
     auto computeLinearWatershed3D =[&](const VoxelGrid3D& sdf,VoxelGrid3D& labels) ->int {
         int w = sdf.width;
         int h = sdf.height;
@@ -504,10 +505,6 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                 } else {
                     // new local max : create a new label
                     GraphNode * newgraphnode=new GraphNode(graph);
-                    // newgraphnode->bounds= getAABBFromXYZ(current.x_min, current.y_min, current.z_min,current.x_min, current.y_min, current.z_min, this->bounds);
-                    // AABB bmax = getAABBFromXYZ(current.x_max, current.y_max, current.z_max, current.x_max, current.y_max, current.z_max, this->bounds);
-                    // newgraphnode->bounds.max = bmax.max;
-                    // getOccupiedLeaves(getOccupiedLeaves,newgraphnode->bounds,*this,newgraphnode->octNodes);
                     newgraphnode->label=next_label;
                     auto & v=voxels[pt.x+pt.y*dims+pt.z*dims*dims];
                     newgraphnode->bounds.expandBy(v.node->bounds);
@@ -678,12 +675,21 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
             {
                 //if(oct->boundpointsind.empty()) continue;//filter unoccupied
                 //find index in grid
-                int nodeidx[3];Vec3 ocoffset=oct->bounds.min-gn->bounds.min;
-                nodeidx[0]=std::round(ocoffset.x/ocnodesize);
-                nodeidx[1]=std::round(ocoffset.y/ocnodesize);
-                nodeidx[2]=std::round(ocoffset.z/ocnodesize);
-                gn->octGrid[nodeidx[0]+ nodeidx[1]*gn->griddims[0]  +nodeidx[2]*gn->griddims[0]*gn->griddims[1]  ]=oct;
-
+                int minnodeidx[3];int maxnodeidx[3];Vec3 ocoffset=oct->bounds.min-gn->bounds.min;
+                minnodeidx[0]=std::round(ocoffset.x/ocnodesize);
+                minnodeidx[1]=std::round(ocoffset.y/ocnodesize);
+                minnodeidx[2]=std::round(ocoffset.z/ocnodesize);
+                ocoffset=oct->bounds.max-gn->bounds.min;
+                maxnodeidx[0]=std::round(ocoffset.x/ocnodesize);
+                maxnodeidx[1]=std::round(ocoffset.y/ocnodesize);
+                maxnodeidx[2]=std::round(ocoffset.z/ocnodesize);
+                assert( maxnodeidx[0]<= gn->griddims[0] && maxnodeidx[2]<= gn->griddims[2] && maxnodeidx[1]<= gn->griddims[1]);
+                for (int z =  minnodeidx[2]; z <  maxnodeidx[2]; ++z) {
+                    for (int y =  minnodeidx[1]; y < maxnodeidx[1]; ++y) {
+                        for (int x = minnodeidx[0]; x < maxnodeidx[0]; ++x) {
+                            assert(x+ y*gn->griddims[0]  +z*gn->griddims[0]*gn->griddims[1] < gn->octGrid.size());
+                gn->octGrid[x+ y*gn->griddims[0]  +z*gn->griddims[0]*gn->griddims[1]  ]=oct;
+                        }}}
             }
 
 
