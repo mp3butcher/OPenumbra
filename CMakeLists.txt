@@ -12,8 +12,8 @@ include(FetchContent)
 #set(USE_AVX512 OFF CACHE BOOL "Disable experimental AVX-512 support in MOC" FORCE)
 FetchContent_Declare(
     MaskedOcclusionCulling
-    GIT_REPOSITORY https://github.com/GameTechDev/MaskedOcclusionCulling.git
-    GIT_TAG 1fd7974456cffa481a1a534328a1d02523d19ce8
+    GIT_REPOSITORY https://github.com/mp3butcher/MaskedOcclusionCulling.git
+    GIT_TAG c963b0dad2ae72acbc356af0ac2dc82274ed407e
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(MaskedOcclusionCulling)
