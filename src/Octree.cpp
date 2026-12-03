@@ -6,6 +6,7 @@
 #include <hash_map>
 #include <fstream>
 #include <iostream>
+#include <meshoptimizer.h>
 using namespace openu;
 
 
@@ -661,6 +662,21 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
             portalspointsindices[0].clear();
             portalspointsvert[0].clear();
             vertMap[0].clear();
+
+            size_t target_index_count =   4; // Aim for up to 75% reduction
+            float target_error = 0.005f;                    // Low error keeps curves intact
+            unsigned int options = meshopt_SimplifyLockBorder; // Prevents cracks on chunk edges!
+
+            std::vector<unsigned int> simplified_indices(po->portalGeometryIndices.size());
+            float result_error = 0.0f;
+
+            size_t new_index_count = meshopt_simplify(
+                simplified_indices.data(),
+                po->portalGeometryIndices.data(), po->portalGeometryIndices.size(),
+                &po->portalGeometryVertices[0].x, po->portalGeometryVertices.size(), sizeof(Vec3),
+                target_index_count, target_error, options, &result_error
+                );
+            simplified_indices.resize(new_index_count);
         }
         //grid inner cell over graph node bouns
         {

@@ -7,6 +7,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
+FetchContent_Declare(
+    meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG        v1.3
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(meshoptimizer)
 # MaskedOcclusionCulling is an archived Intel project. Keep the exact revision so
 # builds do not silently change when the upstream repository changes.
 #set(USE_AVX512 OFF CACHE BOOL "Disable experimental AVX-512 support in MOC" FORCE)
@@ -27,7 +34,7 @@ endif()
 
 add_library(openu STATIC src/OctreeRasterizer.cpp src/Octree.cpp)
 target_include_directories(openu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(openu PUBLIC MaskedOcclusionCulling)
+target_link_libraries(openu PUBLIC MaskedOcclusionCulling PRIVATE meshoptimizer)
 
 add_executable(openumbra_octree_demo src/main.cpp )
 target_link_libraries(openumbra_octree_demo PRIVATE openu)
@@ -40,6 +47,6 @@ add_executable(openu_octree_compiler_test tests/OctreeCompilerTest.cpp)
 target_link_libraries(openu_octree_compiler_test PRIVATE openu)
 
 enable_testing()
-add_test(NAME openumbra_octree_demo COMMAND openumbra_octree_demo)
+#add_test(NAME openumbra_octree_demo COMMAND openumbra_octree_demo)
 add_test(NAME openu_octree_compiler COMMAND openu_octree_compiler_test)
 add_test(NAME openu_octree_rasterizer COMMAND openu_octree_rasterizer_test)

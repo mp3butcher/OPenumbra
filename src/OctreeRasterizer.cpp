@@ -449,6 +449,8 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                         if(!node.visited){
                             node.visited=true;
                             visitednodes.push_back(&node);
+                            if (aabbIntersectsFrustum(node.bounds, frustum)) {
+
                                 //test oct bounds against drawn portals
                                 float xMin = node.bounds.min.x, xMax = node.bounds.max.x;//+theta*extents.x;
                                 float yMin = node.bounds.min.y, yMax = node.bounds.max.y;//+theta*extents.x;
@@ -474,8 +476,30 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                                 float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
                                 float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
 
-                                if( (dist2cam<1) ||(faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
-                            renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
+                                if( (dist2cam<=3000000.0f) ||(faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
+                            //renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
+                                if (!node.boundpointsind.empty()) {
+                                    auto distv= (cameraPos-node.bounds.center());
+                                    auto dist = std::sqrt(distv.x*distv.x+distv.y*distv.y+distv.z*distv.z)
+                                                - (node.bounds.max.x-node.bounds.min.x)*0.5f;
+
+                                    MaskedOcclusionCulling::VertexLayout SoAVertexLayout(12, 4, 8);// (sizeof(float), 3 * sizeof(float), 6 * sizeof(float));
+                                    unsigned int lodselected=0;  (0.1f*dist);
+                                    lodselected=std::min(2*lodselected, (unsigned int)node.boundlodcount.size()-2);
+                                    auto starti=node.boundlodcount[lodselected];
+                                    auto endi=node.boundlodcount[lodselected+1];
+                                    if(starti!=endi)
+                                        moc_->RenderTriangles(
+                                            reinterpret_cast<const float *>(node.boundpointsvert.data()),
+                                            &node.boundpointsind[starti], //node.boundpointsind
+                                            (endi-starti)/3, //node.boundpointsind.size() / 3,
+                                            clip.m,
+                                            MaskedOcclusionCulling:: BACKFACE_CCW,
+                                            MaskedOcclusionCulling::CLIP_PLANE_ALL,
+                                            SoAVertexLayout);
+                                }
+                            }
+
                         }
                     }
                 });
@@ -567,7 +591,7 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
     // Déclaration de la file d'attente prioritaire
     std::priority_queue<BFSTask, std::vector<BFSTask>, std::greater<BFSTask>> bfs_queue;
 
-    std::vector<CompiledGraphNode*> candidatecells;
+    std::vector<std::pair<CompiledGraphNode*,float>> candidatecells;
 
 
 
@@ -616,8 +640,9 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                 if(&graph.cell(l) != &currentcell) break;
             }
             if(nextcell->visited) continue;
-            candidatecells.emplace_back(nextcell);
-            if (!portal.boundpointsind.empty()) {
+            candidatecells.emplace_back(std::pair<CompiledGraphNode*,float>{nextcell,nearestW});
+            dynamic_portal_opened = true;
+            if (!portal.boundpointsind.empty()&&dist>30000000.0f) {
                 // auto distv= (cameraPos-portal.bounds.center());
 
                 moc_->RenderTrianglesToPortalBuffer(reinterpret_cast<const float *>(portal.boundpointsvert.data()),
@@ -628,7 +653,7 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                                                     MaskedOcclusionCulling::CLIP_PLANE_ALL,
                                                     nullptr, //   cur_inherited_mask,
                                                     MaskedOcclusionCulling::VertexLayout(12, 4, 8));
-                dynamic_portal_opened = true;
+
             }
         }
         if (!dynamic_portal_opened)
@@ -637,11 +662,11 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
         //std::cout<<"adding "<<candidatecells.size()<<" in frustum cells on "<<currentcell.portalpointers.size()<<std::endl;
 
         for(auto &next_cell:candidatecells){
-            renderGridFrontToBack(*next_cell,cameraPos,tree,frustum,clip, dist+1);
+            renderGridFrontToBack(*next_cell.first,cameraPos,tree,frustum,clip, next_cell.second);
 
             unsigned int* next_branch_mask = new unsigned int[portalmasksize];
             memcpy(next_branch_mask, moc_->GetPortalMaskBuffer(), portalmasksize * sizeof(unsigned int));
-            bfs_queue.push({next_cell, next_branch_mask, dist+1});
+            bfs_queue.push({next_cell.first, next_branch_mask, next_cell.second});
         }
     };
 
@@ -681,6 +706,7 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
 
 
     //cleaning
+    std::cout<<visitedcells.size()<<" cells visited"<<std::endl;
     for(auto&v:visitedcells)v->visited=false;
     for(auto&v:visitednodes)v->visited=false;
 
@@ -871,11 +897,11 @@ void OctreeRasterizer::renderNodeRecursive(const CompiledOctree& tree, NodeId id
     }
     if (!node.boundpointsind.empty()) {
         auto distv= (cameraPos-node.bounds.center());
-        auto dist = sqrt(distv.x*distv.x+distv.y*distv.y+distv.z*distv.z)
+        auto dist = std::sqrt(distv.x*distv.x+distv.y*distv.y+distv.z*distv.z)
                     - (node.bounds.max.x-node.bounds.min.x)*0.5f;
 
         MaskedOcclusionCulling::VertexLayout SoAVertexLayout(12, 4, 8);// (sizeof(float), 3 * sizeof(float), 6 * sizeof(float));
-        unsigned int lodselected=0;// (int)(0.05f*dist);
+        unsigned int lodselected=0;  (0.1f*dist);
         lodselected=std::min(2*lodselected, (unsigned int)node.boundlodcount.size()-2);
         auto starti=node.boundlodcount[lodselected];
         auto endi=node.boundlodcount[lodselected+1];
