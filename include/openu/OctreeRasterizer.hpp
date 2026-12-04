@@ -37,13 +37,6 @@ struct ViewPoint {
     }
 };
 
-struct RasterizedOctree {
-    std::vector<const OctreeNode*> visibleEmptyLeaves;
-    std::vector<const OctreeNode*> occludedEmptyLeaves;
-    std::vector<float> depth;
-    unsigned width = 0;
-    unsigned height = 0;
-};
 
 class OctreeRasterizer {
 public:
@@ -54,26 +47,26 @@ public:
 
     // Compatibility path. Prefer the CompiledOctree overload for repeated POVs.
     std::vector<const OctreeNode*> visibleCells(const OcclusionOctree& tree, const ViewPoint& view) const;
-    RasterizedOctree rasterize(OcclusionOctree& tree, const ViewPoint& view);
+    void rasterize(OcclusionOctree& tree, const ViewPoint& view);
 
     // Traversal over precomputed integer neighbor ranges. The CompiledOctree
     // must outlive the returned pointers and must not be rebuilt after use.
     std::vector<const CompiledNode*> visibleCells(const CompiledOctree& tree, const ViewPoint& view) const;
-    RasterizedOctree rasterize(const CompiledOctree& tree, const ViewPoint& view);
+    void rasterize(const CompiledOctree& tree, const ViewPoint& view);
 
     //test a box against computed depth buffer
     bool testBox(std::array<ClipVertex, 8> &boxCorner);
-    RasterizedOctree renderFrontToBack(CompiledGraph& graph,const CompiledOctree& tree, const ViewPoint& view);
-    RasterizedOctree renderFrontToBack(const CompiledOctree& tree, const ViewPoint& view);
+    void renderFrontToBack(CompiledGraph& graph,const CompiledOctree& tree, const ViewPoint& view);
+    void renderFrontToBack(const CompiledOctree& tree, const ViewPoint& view);
     void renderNodeRecursive(const CompiledOctree& tree, NodeId id, const Vec3& cameraPos, const Frustum& frustum, const Mat4& clip) ;
 
     inline MaskedOcclusionCulling& maskedOcclusionCulling() { return *moc_; }
-private:
-    MaskedOcclusionCulling* moc_;
-    RasterizedOctree rasterizeNodes(const std::vector<const OctreeNode*>& nodes, const ViewPoint& view);
-
     unsigned width_;
     unsigned height_;
+private:
+    MaskedOcclusionCulling* moc_;
+    void rasterizeNodes(const std::vector<const OctreeNode*>& nodes, const ViewPoint& view);
+
     mutable std::vector<std::uint32_t> visitStamp_;
     mutable std::uint32_t traversalStamp_ = 0;
     mutable std::vector<NodeId> frontier_;

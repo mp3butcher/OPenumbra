@@ -11,6 +11,8 @@
 #include "MaskedOcclusionCulling.h"
 #include <iostream>
 #include <string.h>
+
+using namespace std;
 namespace openu {
 namespace {
 
@@ -246,9 +248,8 @@ const unsigned cubeFacesIndices[6][6] = {
     {0,2,4, 2,6,4}, // Left Face   (X min)
     {1,5,3, 3,5,7}  // Right Face  (X max)
 };
-RasterizedOctree OctreeRasterizer::rasterizeNodes(const std::vector<const OctreeNode*>& nodes, const ViewPoint& view) {
-    RasterizedOctree result;
-    result.width = width_; result.height = height_;
+void OctreeRasterizer::rasterizeNodes(const std::vector<const OctreeNode*>& nodes, const ViewPoint& view)
+{
     moc_->SetNearClipPlane(0.1f);
     moc_->ClearBuffer();
     const Mat4 clip = view.worldToClip();
@@ -304,14 +305,9 @@ RasterizedOctree OctreeRasterizer::rasterizeNodes(const std::vector<const Octree
             float xmin, ymin, xmax, ymax, nearestW;
             if (!projectBounds(node->bounds, clip, xmin, ymin, xmax, ymax, nearestW)) continue;
             const auto state = moc_->TestRect(xmin, ymin, xmax, ymax, nearestW);
-            if (state == MaskedOcclusionCulling::VISIBLE) result.visibleEmptyLeaves.push_back(node);
-            else if (state == MaskedOcclusionCulling::OCCLUDED) result.occludedEmptyLeaves.push_back(node);
         }
-    result.depth.resize(static_cast<std::size_t>(width_) * height_);
-    moc_->ComputePixelDepthBuffer(result.depth.data(), false);
-    return result;
 }
-using namespace std;
+
 bool OctreeRasterizer::testBox(std::array<ClipVertex, 8> &boxCorner)
 {
     float xmin =  numeric_limits<float>::infinity();
@@ -353,26 +349,18 @@ bool OctreeRasterizer::testBox(std::array<ClipVertex, 8> &boxCorner)
     return moc_->TestRect(xmin, ymin, xmax, ymax, wmin) == MaskedOcclusionCulling::VISIBLE;
 }
 
-RasterizedOctree OctreeRasterizer::rasterize(OcclusionOctree& tree, const ViewPoint& view) {
+void OctreeRasterizer::rasterize(OcclusionOctree& tree, const ViewPoint& view) {
     return rasterizeNodes(visibleCells(tree, view), view);
 }
-RasterizedOctree OctreeRasterizer::renderFrontToBack(const CompiledOctree& tree, const ViewPoint& view)  {
+void OctreeRasterizer::renderFrontToBack(const CompiledOctree& tree, const ViewPoint& view)  {
     moc_->ClearBuffer();
-    RasterizedOctree result;
-    if (tree.nodeCount()==0) return result;
+    if (tree.nodeCount()==0) return;
     const Mat4 clip = view.worldToClip();
     const Frustum frustum = extractFrustum(clip);
     moc_->SetNearClipPlane(0.0001);
     const Vec3 cameraPos = view.cameraPosition();
-    // Lance le parcours récursif à partir de la racine (toujours à l'index 0)
+    // recusive visit from the root ( index 0)
     renderNodeRecursive(tree, 0, cameraPos, frustum, clip);
-
-    result.width = width_; result.height = height_;
-
-
-    result.depth.resize(static_cast<std::size_t>(width_) * height_);
-    moc_->ComputePixelDepthBuffer(result.depth.data(), false);
-    return result;
 }
 
 
@@ -412,7 +400,7 @@ bool posInCell(const CompiledGraphNode&c, const Vec3 &cameraPos){
     }
     return false;
 }
-RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctree& tree, const ViewPoint& view)  {
+void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctree& tree, const ViewPoint& view)  {
 
     std::vector<CompiledNode*> visitednodes;
     auto renderGridFrontToBack =[&](const CompiledGraphNode& grid, const Vec3& cameraPos,const CompiledOctree&tree,const Frustum &frustum,const Mat4&clip,float dist2cam) ->void {
@@ -449,65 +437,64 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                         if(!node.visited){
                             node.visited=true;
                             visitednodes.push_back(&node);
-                            if (aabbIntersectsFrustum(node.bounds, frustum)) {
+                            if (!node.boundpointsind.empty()) {
+                                if (aabbIntersectsFrustum(node.bounds, frustum)) {
 
-                                //test oct bounds against drawn portals
-                                float xMin = node.bounds.min.x, xMax = node.bounds.max.x;//+theta*extents.x;
-                                float yMin = node.bounds.min.y, yMax = node.bounds.max.y;//+theta*extents.x;
-                                float zMin = node.bounds.min.z, zMax = node.bounds.max.z;//+theta*extents.x;
+                                    //test oct bounds against drawn portals
+                                    float xMin = node.bounds.min.x, xMax = node.bounds.max.x;//+theta*extents.x;
+                                    float yMin = node.bounds.min.y, yMax = node.bounds.max.y;//+theta*extents.x;
+                                    float zMin = node.bounds.min.z, zMax = node.bounds.max.z;//+theta*extents.x;
 
-                                ClipVertex q0 = transform(Vec3(xMin, yMin, zMin) , clip);
-                                ClipVertex q1 = transform(Vec3(xMax, yMin, zMin) , clip);
-                                ClipVertex q2 = transform(Vec3(xMin, yMax, zMin) , clip);
-                                ClipVertex q3 = transform(Vec3(xMax, yMax, zMin) , clip);
-                                ClipVertex q4 = transform(Vec3(xMin, yMin, zMax) , clip);
-                                ClipVertex q5 = transform(Vec3(xMax, yMin, zMax) , clip);
-                                ClipVertex q6 = transform(Vec3(xMin, yMax, zMax) , clip);
-                                ClipVertex q7 = transform(Vec3(xMax, yMax, zMax) , clip);
+                                    ClipVertex q0 = transform(Vec3(xMin, yMin, zMin) , clip);
+                                    ClipVertex q1 = transform(Vec3(xMax, yMin, zMin) , clip);
+                                    ClipVertex q2 = transform(Vec3(xMin, yMax, zMin) , clip);
+                                    ClipVertex q3 = transform(Vec3(xMax, yMax, zMin) , clip);
+                                    ClipVertex q4 = transform(Vec3(xMin, yMin, zMax) , clip);
+                                    ClipVertex q5 = transform(Vec3(xMax, yMin, zMax) , clip);
+                                    ClipVertex q6 = transform(Vec3(xMin, yMax, zMax) , clip);
+                                    ClipVertex q7 = transform(Vec3(xMax, yMax, zMax) , clip);
 
-                                float iw0 = 1.0f / q0.w; float iw1 = 1.0f / q1.w; float iw2 = 1.0f / q2.w; float iw3 = 1.0f / q3.w;
-                                float iw4 = 1.0f / q4.w; float iw5 = 1.0f / q5.w; float iw6 = 1.0f / q6.w; float iw7 = 1.0f / q7.w;
+                                    float iw0 = 1.0f / q0.w; float iw1 = 1.0f / q1.w; float iw2 = 1.0f / q2.w; float iw3 = 1.0f / q3.w;
+                                    float iw4 = 1.0f / q4.w; float iw5 = 1.0f / q5.w; float iw6 = 1.0f / q6.w; float iw7 = 1.0f / q7.w;
 
-                                // extremas NDC
-                                float xmin = std::min({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
-                                float xmax = std::max({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
-                                float ymin = std::min({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
-                                float ymax = std::max({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
-                                float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
-                                float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
+                                    // extremas NDC
+                                    float xmin = std::min({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
+                                    float xmax = std::max({q0.x * iw0, q1.x * iw1, q2.x * iw2, q3.x * iw3, q4.x * iw4, q5.x * iw5, q6.x * iw6, q7.x * iw7});
+                                    float ymin = std::min({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
+                                    float ymax = std::max({q0.y * iw0, q1.y * iw1, q2.y * iw2, q3.y * iw3, q4.y * iw4, q5.y * iw5, q6.y * iw6, q7.y * iw7});
+                                    float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
+                                    float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
 
-                                if( (dist2cam<=3000000.0f) ||(faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
-                            //renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
-                                if (!node.boundpointsind.empty()) {
-                                    auto distv= (cameraPos-node.bounds.center());
-                                    auto dist = std::sqrt(distv.x*distv.x+distv.y*distv.y+distv.z*distv.z)
-                                                - (node.bounds.max.x-node.bounds.min.x)*0.5f;
+                                    if( (dist2cam<0.0f) ||(faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
+                                //renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
+                                    {
+                                        auto distv= (cameraPos-node.bounds.center());
+                                        auto dist = std::sqrt(distv.x*distv.x+distv.y*distv.y+distv.z*distv.z)
+                                                    - (node.bounds.max.x-node.bounds.min.x)*0.5f;
 
-                                    MaskedOcclusionCulling::VertexLayout SoAVertexLayout(12, 4, 8);// (sizeof(float), 3 * sizeof(float), 6 * sizeof(float));
-                                    unsigned int lodselected=0;  (0.1f*dist);
-                                    lodselected=std::min(2*lodselected, (unsigned int)node.boundlodcount.size()-2);
-                                    auto starti=node.boundlodcount[lodselected];
-                                    auto endi=node.boundlodcount[lodselected+1];
-                                    if(starti!=endi)
-                                        moc_->RenderTriangles(
-                                            reinterpret_cast<const float *>(node.boundpointsvert.data()),
-                                            &node.boundpointsind[starti], //node.boundpointsind
-                                            (endi-starti)/3, //node.boundpointsind.size() / 3,
-                                            clip.m,
-                                            MaskedOcclusionCulling:: BACKFACE_CCW,
-                                            MaskedOcclusionCulling::CLIP_PLANE_ALL,
-                                            SoAVertexLayout);
+                                        MaskedOcclusionCulling::VertexLayout SoAVertexLayout(12, 4, 8);// (sizeof(float), 3 * sizeof(float), 6 * sizeof(float));
+                                        unsigned int lodselected= 0;(0.07f*dist);
+                                        lodselected=std::min(2*lodselected, (unsigned int)node.boundlodcount.size()-2);
+                                        auto starti=node.boundlodcount[lodselected];
+                                        auto endi=node.boundlodcount[lodselected+1];
+                                        if(starti!=endi)
+                                            moc_->RenderTriangles(
+                                                reinterpret_cast<const float *>(node.boundpointsvert.data()),
+                                                &node.boundpointsind[starti], //node.boundpointsind
+                                                (endi-starti)/3, //node.boundpointsind.size() / 3,
+                                                clip.m,
+                                                MaskedOcclusionCulling:: BACKFACE_CCW,
+                                                MaskedOcclusionCulling::CLIP_PLANE_ALL,
+                                                SoAVertexLayout);
+                                    }
                                 }
                             }
-
                         }
                     }
                 });
             });
         });
     };
-
-    RasterizedOctree result;
 
     const Mat4 clip = view.worldToClip();
     const Frustum frustum = extractFrustum(clip);
@@ -640,9 +627,9 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                 if(&graph.cell(l) != &currentcell) break;
             }
             if(nextcell->visited) continue;
-            candidatecells.emplace_back(std::pair<CompiledGraphNode*,float>{nextcell,nearestW});
+            candidatecells.emplace_back(std::pair<CompiledGraphNode*,float>{nextcell,nearestW+10});//add offseto avoid negative value;
             dynamic_portal_opened = true;
-            if (!portal.boundpointsind.empty()&&dist>30000000.0f) {
+            if (!portal.boundpointsind.empty()&&dist>=0.0f) {
                 // auto distv= (cameraPos-portal.bounds.center());
 
                 moc_->RenderTrianglesToPortalBuffer(reinterpret_cast<const float *>(portal.boundpointsvert.data()),
@@ -650,7 +637,7 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
                                                     portal.boundpointsind.size() / 3,
                                                     clip.m,
                                                     MaskedOcclusionCulling::BACKFACE_NONE, //CCW,
-                                                    MaskedOcclusionCulling::CLIP_PLANE_ALL,
+                                                    MaskedOcclusionCulling::CLIP_PLANE_NONE,//CLIP_PLANE_ALL problem in patched MOC?
                                                     nullptr, //   cur_inherited_mask,
                                                     MaskedOcclusionCulling::VertexLayout(12, 4, 8));
 
@@ -710,16 +697,11 @@ RasterizedOctree OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const 
     for(auto&v:visitedcells)v->visited=false;
     for(auto&v:visitednodes)v->visited=false;
 
-    result.width = width_; result.height = height_;
-
-    result.depth.resize(static_cast<std::size_t>(width_) * height_);
-    moc_->ComputePixelDepthBuffer(result.depth.data(), false);
-    return result;
 
 }
 std::array<ClipVertex, 8> vertices{};
 std::array<uint, 36> indices{};
-RasterizedOctree OctreeRasterizer::rasterize(const CompiledOctree& tree, const ViewPoint& view) {
+void OctreeRasterizer::rasterize(const CompiledOctree& tree, const ViewPoint& view) {
     // return rasterizeNodes(visibleCells(tree, view), view);
     // std::vector<const CompiledNode*> visible;
     uint nbvisibles{0};
@@ -876,15 +858,8 @@ RasterizedOctree OctreeRasterizer::rasterize(const CompiledOctree& tree, const V
                 }
         }
     }
-    RasterizedOctree result;
-    result.width = width_; result.height = height_;
-    //
+
     std::cout<<nbvisibles<<std::endl;
-
-
-    result.depth.resize(static_cast<std::size_t>(width_) * height_);
-    moc_->ComputePixelDepthBuffer(result.depth.data(), false);
-    return result;
 }
 
 void OctreeRasterizer::renderNodeRecursive(const CompiledOctree& tree, NodeId id, const Vec3& cameraPos, const Frustum& frustum, const Mat4& clip) {
