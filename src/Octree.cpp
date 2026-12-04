@@ -165,6 +165,44 @@ struct CompressedAABB
     decompressed.max=max;
     return decompressed;
 }
+// void  optimizemesh(std::vector<uint>& indices,uint beginindex, uint endindex, std::vector<Vec3> &vertices  ){
+//     size_t target_index_count =   4; // Aim to an illusive square
+//     float target_error = 0.005f;                    // Low error keeps curves intact
+//     unsigned int options = meshopt_SimplifyLockBorder; // Prevents cracks on chunk edges!
+
+//     std::vector<unsigned int> simplified_indices(endindex-beginindex);
+//     std::vector<Vec3> simplified_vertices(vertices.size());
+//     float result_error = 0.0f;
+
+//     size_t new_index_count = meshopt_simplify(
+//         simplified_indices.data(),
+//         &indices[beginindex], endindex-beginindex,
+//         &vertices[0].x, vertices.size(), sizeof(Vec3),
+//         target_index_count, target_error, options, &result_error
+//         );
+//     simplified_indices.resize(new_index_count);
+//     meshopt_optimizeVertexCache(
+//         simplified_indices.data(),
+//         simplified_indices.data(),
+//         simplified_indices.size(),
+//         vertices.size()
+//         );
+
+//     // Compact and reorder the vertex buffer in-place, and remap indices
+//     size_t active_vertex_count = meshopt_optimizeVertexFetch(
+//         simplified_vertices.data(),           // destination vertex buffer (can be same as source for in-place)
+//         simplified_indices.data(), // index buffer (updated in-place to match new vertex order)
+//         simplified_indices.size(), // number of indices
+//         po->portalGeometryVertices.data(),           // source vertex buffer
+//         po->portalGeometryVertices.size(),           // current total vertex count
+//         sizeof(Vec3)             // byte stride of a single vertex
+//         );
+
+//     // 3. Shrink the vertex vector to discard collapsed/unused vertices
+//     simplified_vertices.resize(active_vertex_count);
+//     po->portalGeometryVertices=simplified_vertices;
+//     po->portalGeometryIndices=simplified_indices;
+// }
 // Precomputed CCW cube indices by faces (12 triangles, 36 indices)
 // Groups are: (X-,X+,Y-,Y+,Z-,Z+)
 static const unsigned boxIndices[] = {
@@ -663,11 +701,14 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
             portalspointsvert[0].clear();
             vertMap[0].clear();
 
-            size_t target_index_count =   4; // Aim for up to 75% reduction
+            //optimize portal mesh
+            size_t target_index_count =   4; // Aim to an illusive square
             float target_error = 0.005f;                    // Low error keeps curves intact
             unsigned int options = meshopt_SimplifyLockBorder; // Prevents cracks on chunk edges!
 
+
             std::vector<unsigned int> simplified_indices(po->portalGeometryIndices.size());
+            std::vector<Vec3> simplified_vertices(po->portalGeometryVertices.size());
             float result_error = 0.0f;
 
             size_t new_index_count = meshopt_simplify(
@@ -677,6 +718,27 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                 target_index_count, target_error, options, &result_error
                 );
             simplified_indices.resize(new_index_count);
+            meshopt_optimizeVertexCache(
+                simplified_indices.data(),
+                simplified_indices.data(),
+                simplified_indices.size(),
+                po->portalGeometryVertices.size()
+                );
+
+            // 2. Compact and reorder the vertex buffer in-place, and remap indices
+            size_t active_vertex_count = meshopt_optimizeVertexFetch(
+                simplified_vertices.data(),           // destination vertex buffer (can be same as source for in-place)
+                simplified_indices.data(), // index buffer (updated in-place to match new vertex order)
+                simplified_indices.size(), // number of indices
+                po->portalGeometryVertices.data(),           // source vertex buffer
+                po->portalGeometryVertices.size(),           // current total vertex count
+                sizeof(Vec3)             // byte stride of a single vertex
+                );
+
+            // 3. Shrink the vertex vector to discard collapsed/unused vertices
+            simplified_vertices.resize(active_vertex_count);
+            po->portalGeometryVertices=simplified_vertices;
+            po->portalGeometryIndices=simplified_indices;
         }
         //grid inner cell over graph node bouns
         {
@@ -1868,6 +1930,8 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
 
         process(process,this);
 
+
+
         return havenextlod;
 }
 #else
@@ -2184,6 +2248,47 @@ rbuildBoundGeometry(rbuildBoundGeometry, root_.get(), fromlevel);
             auto starti=n.boundpointsind.size();
             n.boundlodcount.push_back(starti);
             geomnode.second = n.buildselfBoundGeometry(fromlevel,maxDepth_);//extract geom
+            if(!n.boundpointsind.empty())
+            {
+                //optimize  mesh
+                size_t target_index_count =   4; // Aim to an illusive square
+                float target_error = 0.005f;                    // Low error keeps curves intact
+                unsigned int options = meshopt_SimplifyLockBorder; // Prevents cracks on chunk edges!
+
+                std::vector<unsigned int> simplified_indices(n.boundpointsind.size());
+                std::vector<Vec3> simplified_vertices(n.boundpointsvert.size());
+
+                float result_error = 0.0f;
+                size_t new_index_count = meshopt_simplify(
+                    simplified_indices.data(),
+                    n.boundpointsind.data(), n.boundpointsind.size(),
+                    &n.boundpointsvert[0].x, n.boundpointsvert.size(), sizeof(Vec3),
+                    target_index_count, target_error, options, &result_error
+                    );
+                simplified_indices.resize(new_index_count);
+                meshopt_optimizeVertexCache(
+                    &simplified_indices[starti],
+                    &simplified_indices[starti],
+                    simplified_indices.size()-starti,
+                    n.boundpointsvert.size()
+                    );
+
+                // 2. Compact and reorder the vertex buffer in-place, and remap indices
+                size_t active_vertex_count = meshopt_optimizeVertexFetch(
+                    simplified_vertices.data(),           // destination vertex buffer (can be same as source for in-place)
+                    simplified_indices.data(), // index buffer (updated in-place to match new vertex order)
+                    simplified_indices.size(), // number of indices
+                    n.boundpointsvert.data(),           // source vertex buffer
+                    n.boundpointsvert.size(),           // current total vertex count
+                    sizeof(Vec3)             // byte stride of a single vertex
+                    );
+
+                // 3. Shrink the vertex vector to discard collapsed/unused vertices
+                simplified_vertices.resize(active_vertex_count);
+
+                n.boundpointsind=simplified_indices;
+                n.boundpointsvert=simplified_vertices;
+            }
             n.boundlodcount.push_back(n.boundpointsind.size());
             if (!geomnode.second||starti== n.boundlodcount.back()){
                 //no more lod
