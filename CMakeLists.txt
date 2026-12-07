@@ -18,7 +18,7 @@ FetchContent_MakeAvailable(meshoptimizer)
 FetchContent_Declare(
     MaskedOcclusionCulling
     GIT_REPOSITORY https://github.com/mp3butcher/MaskedOcclusionCulling.git
-    GIT_TAG c963b0dad2ae72acbc356af0ac2dc82274ed407e
+    GIT_TAG 5864d861a005a8a8021d0a1163c0bcea96b37973
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(MaskedOcclusionCulling)
