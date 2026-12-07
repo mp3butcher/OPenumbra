@@ -437,8 +437,10 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                         if(!node.visited){
                             node.visited=true;
                             visitednodes.push_back(&node);
-                            if (!node.boundpointsind.empty()) {
-                                if (aabbIntersectsFrustum(node.bounds, frustum)) {
+                            //if (!node.boundpointsind.empty())
+                            {
+                                //if (aabbIntersectsFrustum(node.bounds, frustum))
+                                {
 
                                     //test oct bounds against drawn portals
                                     float xMin = node.bounds.min.x, xMax = node.bounds.max.x;//+theta*extents.x;
@@ -466,8 +468,8 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                                     float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
 
                                     if( (dist2cam<0.0f) ||(faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
-                                //renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
-                                    {
+                                renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
+                                        if(false){
                                         auto distv= (cameraPos-node.bounds.center());
                                         auto dist = std::sqrt(distv.x*distv.x+distv.y*distv.y+distv.z*distv.z)
                                                     - (node.bounds.max.x-node.bounds.min.x)*0.5f;
@@ -477,6 +479,16 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                                         lodselected=std::min(2*lodselected, (unsigned int)node.boundlodcount.size()-2);
                                         auto starti=node.boundlodcount[lodselected];
                                         auto endi=node.boundlodcount[lodselected+1];
+
+
+                                        // std::vector<float> daverts;
+                                        // for(auto &v:node.boundpointsvert){
+                                        //     daverts.push_back(v.x);
+                                        //     daverts.push_back(v.y);
+                                        //     daverts.push_back(v.z);
+                                        //     daverts.push_back(v.z);
+                                        // }
+
                                         if(starti!=endi)
                                             moc_->RenderTriangles(
                                                 reinterpret_cast<const float *>(node.boundpointsvert.data()),
@@ -484,8 +496,8 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                                                 (endi-starti)/3, //node.boundpointsind.size() / 3,
                                                 clip.m,
                                                 MaskedOcclusionCulling:: BACKFACE_CCW,
-                                                MaskedOcclusionCulling::CLIP_PLANE_ALL,
-                                                SoAVertexLayout);
+                                                MaskedOcclusionCulling::CLIP_PLANE_NONE
+                                                ,SoAVertexLayout);
                                     }
                                 }
                             }
@@ -498,8 +510,8 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
 
     const Mat4 clip = view.worldToClip();
     const Frustum frustum = extractFrustum(clip);
-    moc_->SetNearClipPlane(0.0001);
     moc_->ClearBuffer();
+    moc_->SetNearClipPlane(0.0001);
 
     //init portalmask to 1
     uint portalmasksize = moc_->GetPortalMaskBufferWordCount();
@@ -520,7 +532,7 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
             auto dist=(cameraPos - c.bounds.center());
             auto d2=std::sqrt(dist.x*dist.x+dist.y*dist.y+dist.z*dist.z);
             std::cout<<d2<<std::endl;
-            if(d2<9)//DEBUG FOKFOFKFOKF
+            if(d2<9)//DEBUG
                 graph.currentcell=&c;
         }
     }
@@ -566,7 +578,7 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
 
     struct BFSTask {
         CompiledGraphNode* cell;
-        unsigned int* inherited_mask;
+        //unsigned int* inherited_mask;
         float distance_to_camera;
         bool operator>(const BFSTask& other) const {
             return distance_to_camera > other.distance_to_camera;
@@ -578,12 +590,13 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
     // Déclaration de la file d'attente prioritaire
     std::priority_queue<BFSTask, std::vector<BFSTask>, std::greater<BFSTask>> bfs_queue;
 
-    std::vector<std::pair<CompiledGraphNode*,float>> candidatecells;
+    //std::vector<std::pair<CompiledGraphNode*,float>> candidatecells;
+   std::priority_queue<BFSTask, std::vector<BFSTask>, std::greater<BFSTask>> candidatecells;
 
 
 
     auto drawportals=[&](CompiledGraphNode&currentcell, unsigned int* cur_inherited_mask,float dist )->void{
-        candidatecells.clear();
+        //candidatecells.clear();
 
         bool dynamic_portal_opened = false;
         moc_->ClearPortalBuffer();
@@ -617,6 +630,9 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
             float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
             float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
 
+            //TODO detect portal traversal
+
+
              if(!( nearestW<0.0001f|| moc_->TestRect(xmin, ymin, xmax, ymax, std::max(0.0001f, nearestW)) == MaskedOcclusionCulling::VISIBLE))
                  continue;
 
@@ -627,7 +643,8 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                 if(&graph.cell(l) != &currentcell) break;
             }
             if(nextcell->visited) continue;
-            candidatecells.emplace_back(std::pair<CompiledGraphNode*,float>{nextcell,nearestW+10});//add offseto avoid negative value;
+            //candidatecells.emplace_back(std::pair<CompiledGraphNode*,float>{nextcell,nearestW+10});//add offseto avoid negative value;
+            candidatecells.push({nextcell,nearestW+10000});//nearestW+(faresttW-nearestW)*0.5f+100.0f});
             dynamic_portal_opened = true;
             if (!portal.boundpointsind.empty()&&dist>=0.0f) {
                 // auto distv= (cameraPos-portal.bounds.center());
@@ -647,14 +664,17 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
             return;
 
         //std::cout<<"adding "<<candidatecells.size()<<" in frustum cells on "<<currentcell.portalpointers.size()<<std::endl;
+        while(!candidatecells.empty()){BFSTask t=candidatecells.top();candidatecells.pop();
+        //for(auto &next_cell:candidatecells){
+            renderGridFrontToBack(*t.cell,cameraPos,tree,frustum,clip, t.distance_to_camera);
 
-        for(auto &next_cell:candidatecells){
-            renderGridFrontToBack(*next_cell.first,cameraPos,tree,frustum,clip, next_cell.second);
-
-            unsigned int* next_branch_mask = new unsigned int[portalmasksize];
-            memcpy(next_branch_mask, moc_->GetPortalMaskBuffer(), portalmasksize * sizeof(unsigned int));
-            bfs_queue.push({next_cell.first, next_branch_mask, next_cell.second});
+           /* unsigned int* next_branch_mask = new unsigned int[portalmasksize];
+            memcpy(next_branch_mask, moc_->GetPortalMaskBuffer(), portalmasksize * sizeof(unsigned int));*/
+            //bfs_queue.push({next_cell.first,/* next_branch_mask,*/ next_cell.second});
+            bfs_queue.push({t.cell,/* next_branch_mask,*/ t.distance_to_camera});
         }
+
+
     };
 
     std::vector< CompiledGraphNode*> neighbors;
@@ -665,29 +685,30 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
     drawportals(*graph.currentcell,portalmask,0);
     delete [] portalmask;
 
+    visitedcells.push_back(graph.currentcell);
     bool recurs=true;
     if(recurs)   while(!bfs_queue.empty())
         {
             auto current=bfs_queue.top();
             auto &currentcell=*current.cell;
             auto &currentdist=current.distance_to_camera;
-            unsigned int* cur_inherited_mask = current.inherited_mask;
+            //unsigned int* cur_inherited_mask = current.inherited_mask;
 
             //DEBUG
             //   if(currentdist>1)break;
 
             bfs_queue.pop();
             if (currentcell.visited) {
-                delete[] cur_inherited_mask;
+                //delete[] cur_inherited_mask;
                 continue;
             }
 
             currentcell.visited = true;
             visitedcells.push_back(&currentcell);
 
-            drawportals(currentcell,cur_inherited_mask,currentdist);
+            drawportals(currentcell,nullptr,currentdist);
 
-            delete [] cur_inherited_mask;
+            //delete [] cur_inherited_mask;
         }
 
 
