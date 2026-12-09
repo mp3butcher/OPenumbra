@@ -10,6 +10,11 @@
 #include <vector>
 
 namespace openu {
+
+// Defined in OctreeRasterizer.cpp. Use the same grid-occupancy test as the
+// non-threaded portal traversal when selecting the camera's current cell.
+bool posInCell(const CompiledGraphNode& cell, const Vec3& cameraPos);
+
 namespace {
 
 std::array<Vec3, 8> threadedCorners(const AABB& b) {
@@ -180,8 +185,12 @@ void OctreeRasterizer::renderFrontToBack(CullingThreadpool& pool,const CompiledO
     if (tree.nodeCount()==0) return;
     for (NodeId i=0;i<tree.nodeCount();++i) const_cast<CompiledNode&>(tree.node(i)).visited=false;
     const Mat4 clip=view.worldToClip(); const Frustum frustum=threadedFrustum(clip);
+    // The pool starts suspended; wake workers before RenderTriangles can fill
+    // its bounded queue and block the traversal thread.
+    pool.WakeThreads();
     queueNode(pool,tree,0,view.cameraPosition(),frustum,clip,false,-1.0f);
     pool.Flush();
+    pool.SuspendThreads();
 }
 
 void OctreeRasterizer::renderFrontToBack(CullingThreadpool& pool,CompiledGraph& graph,
@@ -189,20 +198,48 @@ void OctreeRasterizer::renderFrontToBack(CullingThreadpool& pool,CompiledGraph& 
     pool.SetBuffer(moc_); pool.ClearBuffer(); pool.SetNearClipPlane(0.0001f);
     if (tree.nodeCount()==0 || graph.cellCount()==0) return;
 
-    const Mat4 clip=view.worldToClip(), frustumSource=clip;
-    const Frustum frustum=threadedFrustum(frustumSource);
+    const Mat4 clip=view.worldToClip();
+    const Frustum frustum=threadedFrustum(clip);
     const Vec3 camera=view.cameraPosition();
 
     for (NodeId i=0;i<tree.nodeCount();++i) const_cast<CompiledNode&>(tree.node(i)).visited=false;
 
+    // Keep camera-cell selection and transitions in step with the
+    // non-threaded portal traversal: use posInCell(), not just AABB overlap.
     GraphNodeId start=graph.currentcellid;
-    if (start==InvalidGraphNode || start>=graph.cellCount() || !graph.cell(start).bounds.contains(camera)) {
-        start=InvalidGraphNode;
-        for (GraphNodeId i=0;i<graph.cellCount();++i)
-            if (graph.cell(i).bounds.contains(camera)) { start=i; break; }
+    if (start==InvalidGraphNode) {
+        for (GraphNodeId i=0;i<graph.cellCount();++i) {
+            if (posInCell(graph.cell(i),camera)) { start=i; break; }
+        }
+    } else if (start>=graph.cellCount() || !posInCell(graph.cell(start),camera)) {
+        GraphNodeId newCurrent=InvalidGraphNode;
+        if (start<graph.cellCount()) {
+            const CompiledGraphNode& currentCell=graph.cell(start);
+            for (PortalId portalId : currentCell.portalpointers) {
+                if (portalId>=graph.portals().size()) continue;
+                const CompiledPortal& portal=graph.portal(portalId);
+                for (GraphNodeId linked : portal.link) {
+                    if (linked<graph.cellCount() && posInCell(graph.cell(linked),camera)) {
+                        newCurrent=linked;
+                        break;
+                    }
+                }
+                if (newCurrent!=InvalidGraphNode) break;
+            }
+        }
+        if (newCurrent==InvalidGraphNode) {
+            for (GraphNodeId i=0;i<graph.cellCount();++i) {
+                if (posInCell(graph.cell(i),camera)) { newCurrent=i; break; }
+            }
+        }
+        start=newCurrent;
     }
-    if (start==InvalidGraphNode) { pool.Flush(); return; }
+    if (start==InvalidGraphNode || start>=graph.cellCount()) { pool.Flush(); return; }
     graph.currentcellid=start;
+
+    // Keep workers running throughout traversal so bounded render-job
+    // submission cannot stall while the main thread is performing culling.
+    pool.WakeThreads();
 
     struct BFSTask { GraphNodeId cell; float distance; bool operator>(const BFSTask& o) const { return distance>o.distance; } };
     std::priority_queue<BFSTask,std::vector<BFSTask>,std::greater<BFSTask>> pending;
@@ -265,6 +302,7 @@ void OctreeRasterizer::renderFrontToBack(CullingThreadpool& pool,CompiledGraph& 
 
     for (GraphNodeId i=0;i<graph.cellCount();++i) graph.cell(i).visited=false;
     pool.Flush();
+    pool.SuspendThreads();
 }
 
 } // namespace openu
