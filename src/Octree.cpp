@@ -513,8 +513,6 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
             //and find labels junction to insert portal
             std::vector<Point3D> propagation_queue;
 
-            std::vector<Point3D> checkportal_queue;
-
             for (const auto& pt : current_bucket) {
                 if (labels.at(pt.x, pt.y, pt.z) != UNLABELED) continue;
 
@@ -540,7 +538,6 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                     auto & v=voxels[pt.x+pt.y*dims+pt.z*dims*dims];
                     graph->children[neighbor_label-1]->bounds.expandBy(v.node->bounds);
                     graph->children[neighbor_label-1]->octNodes.insert(v.node);
-                    checkportal_queue.push_back(pt);
                 } else {
                     // new local max : create a new label
                     GraphNode * newgraphnode=new GraphNode(graph);
@@ -551,7 +548,27 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                     graph->children.emplace_back(newgraphnode);
                     labels.at(pt.x, pt.y, pt.z) = next_label++;
                     propagation_queue.push_back(pt);
-                    checkportal_queue.push_back(pt);
+                }
+                if(current_dist==1)
+                {auto current_label=labels.at(pt.x, pt.y, pt.z);
+                    ///populate solid nodes with solid neigbors
+                    for (int f = 0; f < 6; ++f) {
+                        int nx = pt.x + dx[f];
+                        int ny = pt.y + dy[f];
+                        int nz = pt.z + dz[f];
+
+                        if (labels.isValid(nx, ny, nz) ){
+                            auto vox=voxels[nx+ny*dims+nz*dims*dims];
+                            if(vox.boxid<0)
+                            {
+                                auto n=vox.node;
+                                //  while(n->depth>maxDepth-3) n=n->parent;
+                                graph->children[current_label-1]->bounds.expandBy(n->bounds);
+                                graph->children[current_label-1]->octNodes.insert(n);
+                            }
+                        }
+                    }
+
                 }
             }
 
@@ -561,10 +578,10 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                 Point3D pt = propagation_queue[head++];
                 int32_t current_label = labels.at(pt.x, pt.y, pt.z);
 
-                for (int i = 0; i < 6; ++i) {
-                    int nx = pt.x + dx[i];
-                    int ny = pt.y + dy[i];
-                    int nz = pt.z + dz[i];
+                for (int f = 0; f < 6; ++f) {
+                    int nx = pt.x + dx[f];
+                    int ny = pt.y + dy[f];
+                    int nz = pt.z + dz[f];
 
                     if (labels.isValid(nx, ny, nz) )
                     {
@@ -575,93 +592,87 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                                 labels.at(nx, ny, nz) = current_label;
                                 auto & v=voxels[nx+ny*dims+nz*dims*dims];
                                 graph->children[current_label-1]->bounds.expandBy(v.node->bounds);
-                                 graph->children[current_label-1]->octNodes.insert(v.node);
+                                graph->children[current_label-1]->octNodes.insert(v.node);
                                 propagation_queue.push_back({nx, ny, nz});
-
-                                checkportal_queue.push_back({nx, ny, nz});
                             }
                         }
                     }
                 }
             }
-            head=0;
-            while (head < checkportal_queue.size()) {
-                Point3D pt = checkportal_queue[head++];
-                int32_t current_label = labels.at(pt.x, pt.y, pt.z);
+        }
 
-                for (int i = 0; i < 6; ++i) {
-                    int nx = pt.x + dx[i];
-                    int ny = pt.y + dy[i];
-                    int nz = pt.z + dz[i];
+        //find portals
+        for (int z = 0; z < d; ++z) {
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    Point3D pt{x,y,z};
+                    int32_t current_label = labels.at(x, y, z);
+                    if(current_label==UNLABELED) continue;
+                    for (int f = 0; f < 6; ++f) {
+                        int nx = pt.x + dx[f];
+                        int ny = pt.y + dy[f];
+                        int nz = pt.z + dz[f];
 
-                    if (labels.isValid(nx, ny, nz) )
-                    {
-                        auto nxyz =labels.at(nx, ny, nz);
-                            //else potential portal
-                        if (nxyz != UNLABELED) {
-                            if(nxyz!=current_label){
+                        if (labels.isValid(nx, ny, nz)) {
+                            auto &v = voxels[nz + ny * dims + nz * dims * dims];
+                            graph->children[current_label - 1]->bounds.expandBy(v.node->bounds);
+                            graph->children[current_label - 1]->octNodes.insert(v.node);
+                        }
+                    }
+                    // only inspect positive directions. prevents portal face boundary from being emitted twice.
+                    for (int f = 1; f < 6; f += 2) {
+                                int nx = pt.x + dx[f];
+                                int ny = pt.y + dy[f];
+                                int nz = pt.z + dz[f];
 
-                                Portal * foundportal=nullptr;
-                                for(auto l:graph->children[current_label-1]->links) if((l->links[0]->label==nxyz &&l->links[1]->label==current_label)
-                                        || (l->links[1]->label==nxyz &&l->links[0]->label==current_label) )
-                                    {foundportal=l; break;}
-
-                                if(!foundportal)
+                                if (labels.isValid(nx, ny, nz) )
                                 {
-                                    foundportal=new Portal();
-                                    foundportal->links[0]= graph->children[current_label-1].get();
-                                    foundportal->links[1]= graph->children[nxyz-1].get();
-                                    graph->children[current_label-1]->links.push_back(foundportal);
-                                    graph->children[nxyz-1]->links.push_back(foundportal);
-                                }
+                                    auto nxyz =labels.at(nx, ny, nz);
+                                        //else potential portal
+                                    if (nxyz != UNLABELED) {
+                                        if(nxyz!=current_label){
 
-                                //add vertices
-                                auto b = getAABBFromXYZ(pt.x, pt.y, pt.z,pt.x, pt.y, pt.z,this->bounds);
-                                Vec3 vCorner[8];
-                                vCorner[0] = {b.min.x, b.min.y, b.min.z};
-                                vCorner[1] = {b.max.x, b.min.y, b.min.z};
-                                vCorner[2] = {b.min.x, b.max.y, b.min.z};
-                                vCorner[3] = {b.max.x, b.max.y, b.min.z};
-                                vCorner[4] = {b.min.x, b.min.y, b.max.z};
-                                vCorner[5] = {b.max.x, b.min.y, b.max.z};
-                                vCorner[6] = {b.min.x, b.max.y, b.max.z};
-                                vCorner[7] = {b.max.x, b.max.y, b.max.z};
-                                const unsigned* triIdx = boxIndices + (i * 6);
-                                for (int t = 0; t < 6; ++t) {
-                                    unsigned cornerIdx = triIdx[t];
-                                    Vec3 const& corner = vCorner[cornerIdx];
-                                    //not dindexed triangles..have to postprocess
-                                    foundportal->portalGeometryIndices.push_back(foundportal->portalGeometryVertices.size());
-                                    foundportal->portalGeometryVertices.push_back(corner);
+                                            Portal * foundportal=nullptr;
+                                            for(auto l:graph->children[current_label-1]->links) if((l->links[0]->label==nxyz &&l->links[1]->label==current_label)
+                                                    || (l->links[1]->label==nxyz &&l->links[0]->label==current_label) )
+                                                {foundportal=l; break;}
+
+                                            if(!foundportal)
+                                            {
+                                                foundportal=new Portal();
+                                                foundportal->links[0]= graph->children[current_label-1].get();
+                                                foundportal->links[1]= graph->children[nxyz-1].get();
+                                                graph->children[current_label-1]->links.push_back(foundportal);
+                                             //   if(!graph->children[nxyz-1])graph->children[nxyz-1]= std::unique_ptr<GraphNode>(new GraphNode(graph));
+                                                graph->children[nxyz-1]->links.push_back(foundportal);
+                                            }
+
+                                            //add vertices
+                                            auto b = getAABBFromXYZ(pt.x, pt.y, pt.z,pt.x, pt.y, pt.z,this->bounds);
+                                            Vec3 vCorner[8];
+                                            vCorner[0] = {b.min.x, b.min.y, b.min.z};
+                                            vCorner[1] = {b.max.x, b.min.y, b.min.z};
+                                            vCorner[2] = {b.min.x, b.max.y, b.min.z};
+                                            vCorner[3] = {b.max.x, b.max.y, b.min.z};
+                                            vCorner[4] = {b.min.x, b.min.y, b.max.z};
+                                            vCorner[5] = {b.max.x, b.min.y, b.max.z};
+                                            vCorner[6] = {b.min.x, b.max.y, b.max.z};
+                                            vCorner[7] = {b.max.x, b.max.y, b.max.z};
+                                            const unsigned* triIdx = boxIndices + (f * 6);
+                                            for (int t = 0; t < 6; ++t) {
+                                                unsigned cornerIdx = triIdx[t];
+                                                Vec3 const& corner = vCorner[cornerIdx];
+                                                //not dindexed triangles..have to postprocess
+                                                foundportal->portalGeometryIndices.push_back(foundportal->portalGeometryVertices.size());
+                                                foundportal->portalGeometryVertices.push_back(corner);
+                                            }
+                                        }
+                                    }
+
                                 }
                             }
-                        }
-
-                    }
-                }
-                if(current_dist==1)
-                {
-                    ///populate solid nodes with solid neigbors
-                    for (int i = 0; i < 6; ++i) {
-                        int nx = pt.x + dx[i];
-                        int ny = pt.y + dy[i];
-                        int nz = pt.z + dz[i];
-
-                        if (labels.isValid(nx, ny, nz) ){
-                            auto vox=voxels[nx+ny*dims+nz*dims*dims];
-                            if(vox.boxid<0)
-                            {
-                                auto n=vox.node;
-                              //  while(n->depth>maxDepth-3) n=n->parent;
-                                graph->children[current_label-1]->bounds.expandBy(n->bounds);
-                                graph->children[current_label-1]->octNodes.insert(n);
-                            }
-                        }
-                    }
-
                 }
             }
-
         }
         return next_label-1;
     };
@@ -670,10 +681,7 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
     computeManhattanDistanceField(distancefield);
    int maxlabel= computeLinearWatershed3D(distancefield,labels);
     maxlabel++;
-
-
-
-
+//postprocess graph
     std::unordered_set<Portal*> processedPortals;
     auto ocnodesize=(this->bounds.max.x-this->bounds.min.x)/(float)dims;
     for(auto &gn:graph->children)
@@ -685,15 +693,13 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
 
             std::vector<Vec3> tempvertice= po->portalGeometryVertices;
             po->portalGeometryIndices.clear();
-           po->portalGeometryVertices.clear();
+            po->portalGeometryVertices.clear();
             portalspointsvert[0].clear();
-           vertMap[0].clear();
-            for(auto& v:tempvertice)
-            {
+            vertMap[0].clear();
+            for (auto &v : tempvertice) {
                 po->bounds.expandBy(v);
-                std::uint32_t vid = addVertex(v,0);
-                // portalspointsindices[portalid].push_back(static_cast<decltype(portalspointsindices[0])::value_type>(vid));
-              portalspointsindices[0] .push_back(static_cast<uint>(vid));
+                std::uint32_t vid = addVertex(v, 0);
+                portalspointsindices[0].push_back(static_cast<uint>(vid));
             }
             po->portalGeometryVertices=portalspointsvert[0];
             po->portalGeometryIndices=portalspointsindices[0];
