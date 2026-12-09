@@ -614,7 +614,7 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
                         int nz = pt.z + dz[f];
 
                         if (labels.isValid(nx, ny, nz)) {
-                            auto &v = voxels[nz + ny * dims + nz * dims * dims];
+                            auto &v = voxels[nx + ny * dims + nz * dims * dims];
                             graph->children[current_label - 1]->bounds.expandBy(v.node->bounds);
                             graph->children[current_label - 1]->octNodes.insert(v.node);
                         }
@@ -708,43 +708,43 @@ void OctreeNode::generateOptimizedGraph(GraphNode*graph, uint8_t maxDepth)
             vertMap[0].clear();
 
             //optimize portal mesh
-            size_t target_index_count =   4; // Aim to an illusive square
-            float target_error = 0.005f;                    // Low error keeps curves intact
-            unsigned int options = meshopt_SimplifyLockBorder; // Prevents cracks on chunk edges!
+            // size_t target_index_count =   4; // Aim to an illusive square
+            // float target_error = 0.005f;                    // Low error keeps curves intact
+            // unsigned int options = meshopt_SimplifyLockBorder; // Prevents cracks on chunk edges!
 
 
-            std::vector<unsigned int> simplified_indices(po->portalGeometryIndices.size());
-            std::vector<Vec3> simplified_vertices(po->portalGeometryVertices.size());
-            float result_error = 0.0f;
+            // std::vector<unsigned int> simplified_indices(po->portalGeometryIndices.size());
+            // std::vector<Vec3> simplified_vertices(po->portalGeometryVertices.size());
+            // float result_error = 0.0f;
 
-            size_t new_index_count = meshopt_simplify(
-                simplified_indices.data(),
-                po->portalGeometryIndices.data(), po->portalGeometryIndices.size(),
-                &po->portalGeometryVertices[0].x, po->portalGeometryVertices.size(), sizeof(Vec3),
-                target_index_count, target_error, options, &result_error
-                );
-            simplified_indices.resize(new_index_count);
-            meshopt_optimizeVertexCache(
-                simplified_indices.data(),
-                simplified_indices.data(),
-                simplified_indices.size(),
-                po->portalGeometryVertices.size()
-                );
+            // size_t new_index_count = meshopt_simplify(
+            //     simplified_indices.data(),
+            //     po->portalGeometryIndices.data(), po->portalGeometryIndices.size(),
+            //     &po->portalGeometryVertices[0].x, po->portalGeometryVertices.size(), sizeof(Vec3),
+            //     target_index_count, target_error, options, &result_error
+            //     );
+            // simplified_indices.resize(new_index_count);
+            // meshopt_optimizeVertexCache(
+            //     simplified_indices.data(),
+            //     simplified_indices.data(),
+            //     simplified_indices.size(),
+            //     po->portalGeometryVertices.size()
+            //     );
 
-            // 2. Compact and reorder the vertex buffer in-place, and remap indices
-            size_t active_vertex_count = meshopt_optimizeVertexFetch(
-                simplified_vertices.data(),           // destination vertex buffer (can be same as source for in-place)
-                simplified_indices.data(), // index buffer (updated in-place to match new vertex order)
-                simplified_indices.size(), // number of indices
-                po->portalGeometryVertices.data(),           // source vertex buffer
-                po->portalGeometryVertices.size(),           // current total vertex count
-                sizeof(Vec3)             // byte stride of a single vertex
-                );
+            // // 2. Compact and reorder the vertex buffer in-place, and remap indices
+            // size_t active_vertex_count = meshopt_optimizeVertexFetch(
+            //     simplified_vertices.data(),           // destination vertex buffer (can be same as source for in-place)
+            //     simplified_indices.data(), // index buffer (updated in-place to match new vertex order)
+            //     simplified_indices.size(), // number of indices
+            //     po->portalGeometryVertices.data(),           // source vertex buffer
+            //     po->portalGeometryVertices.size(),           // current total vertex count
+            //     sizeof(Vec3)             // byte stride of a single vertex
+            //     );
 
-            // 3. Shrink the vertex vector to discard collapsed/unused vertices
-            simplified_vertices.resize(active_vertex_count);
-            po->portalGeometryVertices=simplified_vertices;
-            po->portalGeometryIndices=simplified_indices;
+            // // 3. Shrink the vertex vector to discard collapsed/unused vertices
+            // simplified_vertices.resize(active_vertex_count);
+            // po->portalGeometryVertices=simplified_vertices;
+            // po->portalGeometryIndices=simplified_indices;
         }
         //grid inner cell over graph node bouns
         {

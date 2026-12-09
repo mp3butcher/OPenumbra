@@ -465,7 +465,9 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                                     ClipVertex q5 = transform(Vec3(xMax, yMin, zMax) , clip);
                                     ClipVertex q6 = transform(Vec3(xMin, yMax, zMax) , clip);
                                     ClipVertex q7 = transform(Vec3(xMax, yMax, zMax) , clip);
-
+                                    auto eps=0.001;bool safeToPortalCull = true;
+                                    if (q0.w<eps || q1.w<eps || q2.w<eps || q3.w<eps || q4.w<eps ||q5.w<eps ||q6.w<eps ||q7.w<eps)
+                                        safeToPortalCull=false;
                                     float iw0 = 1.0f / q0.w; float iw1 = 1.0f / q1.w; float iw2 = 1.0f / q2.w; float iw3 = 1.0f / q3.w;
                                     float iw4 = 1.0f / q4.w; float iw5 = 1.0f / q5.w; float iw6 = 1.0f / q6.w; float iw7 = 1.0f / q7.w;
 
@@ -477,7 +479,7 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                                     float faresttW =std::max({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
                                     float nearestW =std::min({q0.w, q1.w, q2.w, q3.w, q4.w, q5.w, q6.w, q7.w});
 
-                                    if( (dist2cam<=100.0f) ||(faresttW>0.0001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
+                                    if(!safeToPortalCull || (dist2cam<=100.0f) ||(faresttW>0.001f&& moc_->TestRectAgainstPortalBuffer(xmin, ymin, xmax, ymax)))// == MaskedOcclusionCulling::VISIBLE)
                                         renderNodeRecursive(tree, nodeid, cameraPos, frustum, clip);
 
                                 }
