@@ -494,7 +494,7 @@ class CompiledGraph {
 public:
     //build the graph refering to octree refoctree
     static CompiledGraph* build(const CompiledOctree& refoctree,const GraphNode& tree);
-    CompiledGraphNode* currentcell { nullptr };
+    GraphNodeId currentcellid { InvalidGraphNode };
 
     std::size_t cellCount() const { return nodes_.size(); }
     CompiledGraphNode& cell(GraphNodeId id) { return nodes_.at(id); }
@@ -564,191 +564,13 @@ private:
     }
 };
 
-
-
-// Structure temporaire pour regrouper les données pendant la fusion
-struct ParentCandidate {
-    AABB bounds;
-    bool occupied = false;
-    std::vector<NodeId> childrenIds; // Les indices (0 à 7) des enfants dans le niveau n
-};
-// 1. Définition du Hash pour vos AABB
-struct BoundsHash {
-    std::size_t operator()(const AABB& bounds) const {
-        // On utilise le centre de la boîte, qui est unique pour chaque parent
-        Vec3 c = bounds.center();
-        
-        // Extraction des bits des floats pour un hachage binaire pur
-        std::uint32_t ix, iy, iz;
-        memcpy(&ix, &c.x, sizeof(float));
-        memcpy(&iy, &c.y, sizeof(float));
-        memcpy(&iz, &c.z, sizeof(float));
-        
-        // Combinaison de hachage de type "std::hash_combine" (façon Boost)
-        std::size_t seed = 0;
-        auto hash_combine = [&seed](std::uint32_t val) {
-            seed ^= std::hash<std::uint32_t>{}(val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-        };
-        
-        hash_combine(ix);
-        hash_combine(iy);
-        hash_combine(iz);
-        
-        return seed;
-    }
-};
-
-// 2. Définition du comparateur d'égalité (indispensable pour std::unordered_map)
-struct BoundsEqual {
-    bool operator()(const AABB& lhs, const AABB& rhs) const {
-        // Une petite tolérance (epsilon) est recommandée pour éviter les écarts de float
-        const float eps = 1e-5f;
-        return std::abs(lhs.min.x - rhs.min.x) < eps &&
-               std::abs(lhs.min.y - rhs.min.y) < eps &&
-               std::abs(lhs.min.z - rhs.min.z) < eps &&
-               std::abs(lhs.max.x - rhs.max.x) < eps &&
-               std::abs(lhs.max.y - rhs.max.y) < eps &&
-               std::abs(lhs.max.z - rhs.max.z) < eps;
-    }
-};
-// Fonction pour générer le niveau inférieur (plus grossier)
-inline CompiledOctree* CompiledOctree::buildLevelDown(const CompiledOctree& fineLevel) {
-    CompiledOctree* coarseLevel = new CompiledOctree();
-    
-    // Hash pour regrouper les nœuds enfants par leur boîte englobante parente
-    // Clé : Centre de la boîte parente (ou une clé unique basée sur les coordonnées)
-    // Pour l'exemple, on utilise un système de clé basé sur la boîte parente simulée
-    auto getParentBounds = [](const AABB &childBounds)
-    {
-        AABB parent;
-        // 1. Calculer la taille de la boîte enfant (le pas de la grille enfant)
-        Vec3 childSize = childBounds.max - childBounds.min;
-        // 2. La taille du parent est exactement le double
-        Vec3 parentSize = childSize * 2.0f;
-        // 3. Aligner le 'min' de l'enfant sur la grille du parent.
-        // On ajoute un léger décalage (childSize * 0.5f) pour s'assurer que le centre
-        // de l'enfant se projette au bon endroit, peu importe dans quel octant il se trouve.
-        Vec3 center = childBounds.center();
-        parent.min.x = std::floor(center.x / parentSize.x) * parentSize.x;
-        parent.min.y = std::floor(center.y / parentSize.y) * parentSize.y;
-        parent.min.z = std::floor(center.z / parentSize.z) * parentSize.z;
-        // 4. Le 'max' du parent découle naturellement de sa taille
-        parent.max = parent.min + parentSize;
-        return parent;
-    };
-
-    // 1. Regrouper les nœuds fins par parent géométrique
-    // Associe les coordonnées de la bounding box parente à son candidat
-    // (Note : Dans une structure de production, utilisez une clé entière/hash unique pour vos Bounds)
-    std::vector<ParentCandidate> parents;
-    std::unordered_map<AABB, std::size_t,BoundsHash, BoundsEqual> boundsToParentIdx; 
-    
-    // Tableau pour savoir à quel parent appartient chaque nœud fin
-    std::vector<std::size_t> childToParentMap(fineLevel.nodes_.size());
-
-    for (NodeId i = 0; i < fineLevel.nodes_.size(); ++i) {
-        AABB pBounds = getParentBounds(fineLevel.nodes_[i].bounds);
-        
-        std::unordered_map<AABB, std::size_t,BoundsHash, BoundsEqual>::iterator  it = boundsToParentIdx.find(pBounds);
-        if (it == boundsToParentIdx.end()) {
-            std::size_t newIdx = parents.size();
-            boundsToParentIdx[pBounds] = newIdx;
-            
-            ParentCandidate p;
-            p.bounds = pBounds;
-            p.occupied = fineLevel.nodes_[i].occupied;
-            p.childrenIds.push_back(i);
-            parents.push_back(p);
-            
-            childToParentMap[i] = newIdx;
-        } else {
-            std::size_t pIdx = it->second;
-            parents[pIdx].occupied |= fineLevel.nodes_[i].occupied; // Logique "Conservative"
-            parents[pIdx].childrenIds.push_back(i);
-            
-            childToParentMap[i] = pIdx;
-        }
-    }
-
-    // 2. Allouer les nœuds du niveau grossier
-    coarseLevel->nodes_.resize(parents.size());
-    for (std::size_t i = 0; i < parents.size(); ++i) {
-        coarseLevel->nodes_[i].bounds = parents[i].bounds;
-        coarseLevel->nodes_[i].occupied = parents[i].occupied;
-        for (auto& child : coarseLevel->nodes_[i].children) child = InvalidNode;
-    }
-
-    // 3. Fusionner les voisins géométriquement sans appeler l'arbre d'origine
-    std::vector<std::vector<NodeId>> coarseFaceNeighbors(parents.size() * 6);
-
-    for (std::size_t i = 0; i < parents.size(); ++i) {
-        const auto& pCandidate = parents[i];
-        
-        for (std::size_t f = 0; f < 6; ++f) {
-            // Utiliser un set pour éviter les doublons de voisins (plusieurs enfants peuvent partager le même voisin)
-            std::unordered_set<NodeId> uniqueCoarseNeighbors;
-            
-            for (NodeId childId : pCandidate.childrenIds) {
-                // Étape CRITIQUE : Vérifier si cet enfant touche la face 'f' du parent.
-                // (Si l'enfant est à l'intérieur de l'octree et ne touche pas la face externe 'f', 
-                // ses voisins sur cette face sont ses frères, donc internes au parent -> On les ignore).
-                if (!childTouchesParentFace(fineLevel.nodes_[childId].bounds, pCandidate.bounds, f)) {
-                    continue; 
-                }
-
-                // Parcourir les voisins de l'enfant au niveau fin
-                std::uint32_t start = fineLevel.nodes_[childId].neighborBegin[f];
-                std::uint32_t count = fineLevel.nodes_[childId].neighborCount[f];
-                
-                for (std::uint32_t n = 0; n < count; ++n) {
-                    NodeId fineNeighborId = fineLevel.neighborStorage_[start + n];
-                    
-                    // Trouver le parent de ce voisin fin
-                    std::size_t coarseNeighborIdx = childToParentMap[fineNeighborId];
-                    
-                    // Si le parent du voisin n'est pas le nœud actuel lui-même, c'est un voisin valide !
-                    if (coarseNeighborIdx != i) {
-                        uniqueCoarseNeighbors.insert(static_cast<NodeId>(coarseNeighborIdx));
-                    }
-                }
-            }
-
-            // Ajouter les voisins uniques trouvés pour cette face
-            auto& fNeighbors = coarseFaceNeighbors[i * 6 + f];
-            for (NodeId cNeigh : uniqueCoarseNeighbors) {
-                fNeighbors.push_back(cNeigh);
-            }
-        }
-    }
-
-    // 4. Copie finale dans le stockage linéaire du niveau grossier
-    std::size_t totalNeighbors = 0;
-    for (auto& v : coarseFaceNeighbors) totalNeighbors += v.size();
-    coarseLevel->neighborStorage_.reserve(totalNeighbors);
-
-    for (std::size_t i = 0; i < parents.size(); ++i) {
-        for (std::size_t f = 0; f < 6; ++f) {
-            coarseLevel->nodes_[i].neighborBegin[f] = static_cast<std::uint32_t>(coarseLevel->neighborStorage_.size());
-            auto& neighbors = coarseFaceNeighbors[i * 6 + f];
-            coarseLevel->nodes_[i].neighborCount[f] = static_cast<std::uint32_t>(neighbors.size());
-            
-            for (NodeId neighborId : neighbors) {
-                coarseLevel->neighborStorage_.push_back(neighborId);
-            }
-        }
-    }
-
-    return coarseLevel;
-}
-
 inline CompiledOctree* CompiledOctree::build(const OcclusionOctree& tree)  {
     if (!tree.root()) return nullptr;
 
     CompiledOctree* outp = new CompiledOctree();
     CompiledOctree& out = *outp;
 
-    // 1. Collecter TOUS les nœuds de l'arbre via un parcours en largeur (BFS)
-    // pour garantir un ordre déterministe et attribuer des IDs contigus.
+    // 1. Bread First node collecting for level id grouping
     std::vector<const OctreeNode*> allNodes;
     std::queue<const OctreeNode*> queue;
     queue.push(tree.root());
@@ -759,8 +581,6 @@ inline CompiledOctree* CompiledOctree::build(const OcclusionOctree& tree)  {
         if (!node) continue;
 
         allNodes.push_back(node);
-
-        // Si ce n'est pas une feuille terminale, on planifie ses enfants
         if (!node->terminal()) {
             for (auto& child : node->children) {
                 if (child) {
@@ -770,17 +590,16 @@ inline CompiledOctree* CompiledOctree::build(const OcclusionOctree& tree)  {
         }
     }
 
-    // Réserver l'espace pour stocker l'intégralité de l'arbre de manière contiguë
     out.nodes_.resize(allNodes.size());
 
-    // Table de correspondance pour retrouver instantanément l'ID (index) d'un nœud d'origine
+    // temp node index
     std::unordered_map<const OctreeNode*, NodeId> nodeToIndex;
     nodeToIndex.reserve(allNodes.size());
     for (std::size_t i = 0; i < allNodes.size(); ++i) {
         nodeToIndex[allNodes[i]] = static_cast<NodeId>(i);
     }
 
-    // 2. Remplir les structures CompiledNode et lier les relations Parents -> Enfants
+    // 2. Parent/Child linking
     for (std::size_t i = 0; i < allNodes.size(); ++i) {
         const OctreeNode* src = allNodes[i];
         CompiledNode& dst = out.nodes_[i];
@@ -790,17 +609,15 @@ inline CompiledOctree* CompiledOctree::build(const OcclusionOctree& tree)  {
         dst.boundpointsind = src->boundpointsind;
         dst.boundpointsvert = src->boundpointsvert;
             dst.boundlodcount=src->boundlodcount;
-        // Initialisation par défaut des voisins et enfants
+        // defaults
         for (std::size_t f = 0; f < 6; ++f) {
             dst.neighborBegin[f] = 0;
             dst.neighborCount[f] = 0;
         }
 
         if (src->terminal()) {
-            // C'est une feuille : pas d'enfants
             for (auto& child : dst.children) child = InvalidNode;
         } else {
-            // C'est un nœud interne : on mappe les indices de ses enfants compilés
             for (std::size_t c = 0; c < 8; ++c) {
                 if (src->children[c]) {
                     dst.children[c] = nodeToIndex[src->children[c].get()];
@@ -811,14 +628,13 @@ inline CompiledOctree* CompiledOctree::build(const OcclusionOctree& tree)  {
         }
     }
 
-    // 3. Précalculer la table de contiguïté des voisins (Uniquement pour les feuilles)
+    // 3. Neighbors table computation
     std::vector<std::vector<NodeId>> faceNeighbors(allNodes.size() * 6);
     std::size_t totalNeighbors = 0;
 
     for (std::size_t i = 0; i < allNodes.size(); ++i) {
         const OctreeNode* leaf = allNodes[i];
 
-        // On ne cherche les voisins géométriques que pour les feuilles terminaux
         if (!leaf->terminal()) continue;
 
         for (std::size_t f = 0; f < faces.size(); ++f) {
@@ -837,10 +653,10 @@ inline CompiledOctree* CompiledOctree::build(const OcclusionOctree& tree)  {
         }
     }
 
-    // 4. Aplatir le stockage des voisins dans le vecteur global unique
+    // 4. Flatten neigbors storage
     out.neighborStorage_.reserve(totalNeighbors);
     for (std::size_t i = 0; i < allNodes.size(); ++i) {
-        if (!allNodes[i]->terminal()) continue; // Ignorer les nœuds internes
+        if (!allNodes[i]->terminal()) continue; // no internal nodes
 
         for (std::size_t f = 0; f < 6; ++f) {
             std::size_t index = i * 6 + f;
