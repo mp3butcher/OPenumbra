@@ -4,6 +4,7 @@
 #include "openu/Octree.hpp"
 
 class MaskedOcclusionCulling;
+class CullingThreadpool;
 
 namespace openu {
 struct Plan {
@@ -37,7 +38,6 @@ struct ViewPoint {
     }
 };
 
-
 class OctreeRasterizer {
 public:
     OctreeRasterizer(unsigned width, unsigned height);
@@ -58,6 +58,16 @@ public:
     bool testBox(std::array<ClipVertex, 8> &boxCorner);
     void renderFrontToBack(CompiledGraph& graph,const CompiledOctree& tree, const ViewPoint& view);
     void renderFrontToBack(const CompiledOctree& tree, const ViewPoint& view);
+
+    // Threaded overloads use the supplied MaskedOcclusionCulling worker pool.
+    // Bind it to this rasterizer's buffer with CullingThreadpool::SetBuffer()
+    // before calling. Rasterization is queued asynchronously and flushed before
+    // depth-dependent visibility queries and before returning.
+    void renderFrontToBack(CullingThreadpool& pool, CompiledGraph& graph,
+                           const CompiledOctree& tree, const ViewPoint& view);
+    void renderFrontToBack(CullingThreadpool& pool, const CompiledOctree& tree,
+                           const ViewPoint& view);
+
     void renderNodeRecursive(const CompiledOctree& tree, NodeId id, const Vec3& cameraPos, const Frustum& frustum, const Mat4& clip) ;
 
     inline MaskedOcclusionCulling& maskedOcclusionCulling() { return *moc_; }

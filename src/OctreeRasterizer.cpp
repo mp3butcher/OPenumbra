@@ -441,13 +441,13 @@ void OctreeRasterizer::renderFrontToBack(CompiledGraph& graph,const CompiledOctr
                 traverseAxis(pivot[0], static_cast<int>(dimX), [&](int x) {
                     NodeId nodeid = grid.octGrid[yzOffset + static_cast<size_t>(x)];
                     if(nodeid!=InvalidNode){
-                        const CompiledNode &constnode = tree.node(nodeid);
+                        const CompiledNode &constnode=tree.node(nodeid);
                         if(!constnode.visited){
-                            CompiledNode &node = const_cast<CompiledNode&>(constnode);
+                            CompiledNode &node=const_cast<CompiledNode&>(constnode);
 
                             if (!node.boundpointsind.empty())
                             {
-                            //    if (aabbIntersectsFrustum(node.bounds, frustum)) // TestRectAgainstPortalBuffer is faster (test rect against 1bpp is cheap...)
+                            //    if (aabbIntersectsFrustum(node.bounds, frustum))
                                 {
 
                                     //test oct bounds against drawn portals
